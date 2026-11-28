@@ -1,5 +1,6 @@
 #include "YacpHomeActivity.h"
 
+#include <BoardConfig.h>
 #include <FsHelpers.h>
 #include <HalDisplay.h>
 #include <I18n.h>
@@ -150,7 +151,7 @@ class YacpHomeMenu final : public UiListActivity {
     rows.reserve(9);
     const StrId actions[] = {StrId::STR_MENU_RECENT_BOOKS, StrId::STR_BROWSE_FILES,   StrId::STR_LIBRARY,
                              StrId::STR_FILE_TRANSFER,     StrId::STR_SETTINGS_TITLE, StrId::STR_READING_STATS,
-                             StrId::STR_POWER_STATS_TITLE, StrId::STR_DICT_HISTORY, StrId::STR_OPDS_BROWSER};
+                             StrId::STR_POWER_STATS_TITLE, StrId::STR_DICT_HISTORY,   StrId::STR_OPDS_BROWSER};
     for (size_t i = 0; i < (hasOpds ? 9u : 8u); ++i) {
       fui::ListItem item;
       item.label = I18N.get(actions[i]);
@@ -215,10 +216,11 @@ void YacpHomeActivity::openMenu() {
     return;
   }
   startActivityForResult(std::move(menu), [this](const ActivityResult& result) {
+    RenderLock lock;
+    cleanAfterMenu = BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
     const auto* edited = std::get_if<ReadingStatsResult>(&result.data);
     const auto* recent = std::get_if<RecentBooksResult>(&result.data);
     if ((recent && recent->changed) || (edited && edited->changed)) {
-      RenderLock lock;
       const auto path = books.empty() ? std::string{} : books[selected].path;
       books.clear();
       for (const auto& book : RECENT_BOOKS.getBooks()) {
@@ -447,6 +449,11 @@ void YacpHomeActivity::render(RenderLock&&) {
       mappedInput.mapLabels(tr(STR_MENU), books.empty() ? tr(STR_BROWSE_FILES) : tr(STR_RESUME),
                             selected > 0 ? tr(STR_DIR_LEFT) : "", selected + 1 < books.size() ? tr(STR_DIR_RIGHT) : "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  renderer.displayBuffer(firstRender && cleanInitialRefresh ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  auto refreshMode = firstRender && cleanInitialRefresh ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
+  if (cleanAfterMenu) {
+    refreshMode = HalDisplay::FULL_REFRESH;
+    cleanAfterMenu = false;
+  }
+  renderer.displayBuffer(refreshMode);
   firstRender = false;
 }

@@ -116,7 +116,10 @@ void CrossPointSettings::endBookProfile(BookReaderSettings& profile) {
 
 void CrossPointSettings::setAutoPageTurnSeconds(const uint8_t seconds) {
   std::lock_guard<std::mutex> lock(storeMutex);
-  if (seconds < 5 || seconds > 120) { LOG_ERR("CPS", "Invalid automatic-turn interval"); return; }
+  if (seconds < 5 || seconds > 120) {
+    LOG_ERR("CPS", "Invalid automatic-turn interval");
+    return;
+  }
   autoPageTurnSeconds = seconds;
   if (bookProfile) bookProfile->retainInterval();
 }
@@ -204,9 +207,10 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   CrossPointSettings& s = *this;
   bool needsResave = false;
-  // A missing mode defaults to Magic Flash only on X3. Retain an explicitly
-  // saved Classic choice, and recognize both historical reinforcement IDs.
-  refreshAction = gpio.deviceIsX3() ? REFRESH_BW_REINFORCEMENT_2X : REFRESH_FULL;
+  // A missing mode requests Magic Flash on X3 and Pro. isMagicFlash() still
+  // gates the effective mode on the detected panel. Explicit saved choices
+  // below win, including Classic and both historical reinforcement IDs.
+  refreshAction = defaultRefreshAction();
   const int storedDateSynced = doc["clockDateHasBeenSynced"] | 0;
   clockDateHasBeenSynced = storedDateSynced == 1 ? 1 : 0;
   const int storedLineHeight = doc["lineHeightPercent"] | 0;
@@ -216,7 +220,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (storedLineHeight != lineHeightPercent) needsResave = true;
   const auto interval = doc["autoPageTurnSeconds"];
   autoPageTurnSeconds = interval.is<int>() && interval.as<int>() >= 5 && interval.as<int>() <= 120
-                            ? static_cast<uint8_t>(interval.as<int>()) : 30;
+                            ? static_cast<uint8_t>(interval.as<int>())
+                            : 30;
   if (!interval.isNull() && (!interval.is<int>() || interval.as<int>() != autoPageTurnSeconds)) needsResave = true;
   const uint8_t storedTheme = doc["uiTheme"] | static_cast<uint8_t>(YACP);
   uiTheme = storedTheme <= YACP ? storedTheme : static_cast<uint8_t>(YACP);
@@ -305,7 +310,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
   const auto legacyForcedIndent = doc["forceParagraphIndents"];
   if (!hasSavedWidth && (legacyForcedIndent.is<int>() || legacyForcedIndent.is<bool>())) {
-    const bool enabled = legacyForcedIndent.is<bool>() ? legacyForcedIndent.as<bool>() : legacyForcedIndent.as<int>() == 1;
+    const bool enabled =
+        legacyForcedIndent.is<bool>() ? legacyForcedIndent.as<bool>() : legacyForcedIndent.as<int>() == 1;
     paragraphIndentSpaces = enabled ? FORCE_PARAGRAPH_INDENTS : 0;
   }
   if (!hasSavedWidth || savedWidth < 0 || savedWidth > FORCE_PARAGRAPH_INDENTS) needsResave = true;
@@ -349,8 +355,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   readerFrontButtonsEnabled = (doc["readerFrontButtonsEnabled"] | 0) == 1 ? 1 : 0;
   const auto sideLongPress = doc["sideButtonLongPress"];
   sideButtonLongPress =
-      sideLongPress.is<int>() && sideLongPress.as<int>() >= 0 &&
-              sideLongPress.as<int>() <= SIDE_LONG_INHERIT
+      sideLongPress.is<int>() && sideLongPress.as<int>() >= 0 && sideLongPress.as<int>() <= SIDE_LONG_INHERIT
           ? static_cast<uint8_t>(sideLongPress.as<int>())
           : SIDE_LONG_INHERIT;
   if (!sideLongPress.isNull() && (!sideLongPress.is<int>() || sideLongPress.as<int>() != sideButtonLongPress))
@@ -369,23 +374,26 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   frontButtonOrientationAware = readOrientationProfile("frontButtonOrientationAware", 3, 3);
   sideButtonOrientationAware = readOrientationProfile("sideButtonOrientationAware", 2, 2);
   const auto fading = doc["fadingFix"];
-  fadingFix = fading.is<bool>() ? static_cast<uint8_t>(fading.as<bool>())
-                              : fading.is<int>() && fading.as<int>() == 1 ? 1 : 0;
-  if (!fading.isNull() && !fading.is<bool>() &&
-      (!fading.is<int>() || fading.as<int>() < 0 || fading.as<int>() > 1)) needsResave = true;
+  fadingFix = fading.is<bool>()                           ? static_cast<uint8_t>(fading.as<bool>())
+              : fading.is<int>() && fading.as<int>() == 1 ? 1
+                                                          : 0;
+  if (!fading.isNull() && !fading.is<bool>() && (!fading.is<int>() || fading.as<int>() < 0 || fading.as<int>() > 1))
+    needsResave = true;
   const auto tiltMode = doc["tiltPageTurn"];
   tiltPageTurn = tiltMode.is<int>() && tiltMode.as<int>() >= 0 && tiltMode.as<int>() < TILT_PAGE_TURN_COUNT
-                     ? static_cast<uint8_t>(tiltMode.as<int>()) : TILT_OFF;
+                     ? static_cast<uint8_t>(tiltMode.as<int>())
+                     : TILT_OFF;
   if (!tiltMode.isNull() && (!tiltMode.is<int>() || tiltMode.as<int>() != tiltPageTurn)) needsResave = true;
   const auto tiltLastMode = doc["tiltPageTurnLastMode"];
-  tiltPageTurnLastMode = tiltLastMode.is<int>() && tiltLastMode.as<int>() > 0 &&
-                                tiltLastMode.as<int>() < TILT_PAGE_TURN_COUNT
-                            ? static_cast<uint8_t>(tiltLastMode.as<int>()) : TILT_NORMAL;
+  tiltPageTurnLastMode =
+      tiltLastMode.is<int>() && tiltLastMode.as<int>() > 0 && tiltLastMode.as<int>() < TILT_PAGE_TURN_COUNT
+          ? static_cast<uint8_t>(tiltLastMode.as<int>())
+          : TILT_NORMAL;
   if (!tiltLastMode.isNull() && (!tiltLastMode.is<int>() || tiltLastMode.as<int>() != tiltPageTurnLastMode))
     needsResave = true;
   if (tiltPageTurn != TILT_OFF) tiltPageTurnLastMode = tiltPageTurn;
-  const char* const readerKeys[] = {"readerFrontButtonBack", "readerFrontButtonConfirm",
-                                    "readerFrontButtonLeft", "readerFrontButtonRight"};
+  const char* const readerKeys[] = {"readerFrontButtonBack", "readerFrontButtonConfirm", "readerFrontButtonLeft",
+                                    "readerFrontButtonRight"};
   uint8_t readerMap[4] = {0, 1, 2, 3};
   uint8_t seen = 0;
   bool validReaderMap = true;
@@ -419,8 +427,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
   fontPointSize = storedFontSize;
 
-  const bool existingYacp = (doc["yacpReaderFontInitialized"] | false) ||
-                            !doc["clockDateHasBeenSynced"].isNull() || Storage.exists("/.yacp-migration-v1/complete");
+  const bool existingYacp = (doc["yacpReaderFontInitialized"] | false) || !doc["clockDateHasBeenSynced"].isNull() ||
+                            Storage.exists("/.yacp-migration-v1/complete");
   if (!existingYacp && BoardConfig::hasHomeKey()) {
     // CrossPoint 2.0 used value 11 for clipping. In YACP it means Sleep.
     constexpr uint8_t CROSSPOINT_HOME_CLIPPING = 11;
@@ -441,8 +449,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   shortPwrBtn = clamp(doc["shortPwrBtn"] | static_cast<uint8_t>(IGNORE), SHORT_PWRBTN_COUNT, IGNORE);
   if (BoardConfig::hasHomeKey() && doc["homeButtonLongPressAction"].isNull() &&
       !doc["longPressMenuFunction"].isNull()) {
-    static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync,       HomeButtonAction::Ignore,
-                                                  HomeButtonAction::Bookmark,   HomeButtonAction::Dictionary,
+    static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync, HomeButtonAction::Ignore,
+                                                  HomeButtonAction::Bookmark, HomeButtonAction::Dictionary,
                                                   HomeButtonAction::ReaderMenu};
     if (s.longPressMenuFunction == LP_MENU_CREATE_CLIPPING) {
       s.homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::CreateClipping);
@@ -473,10 +481,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
     needsResave = true;
   }
-  if (existingYacp && lineHeightPercent == 0 && doc["lineHeight"].isNull() &&
-      doc["lineSpacing"].is<uint8_t>()) {
-    lineHeightPercent = legacyYacpLineHeightPercent(doc["lineSpacing"].as<uint8_t>(), fontFamily,
-                                                  sdFontFamilyName[0] != '\0');
+  if (existingYacp && lineHeightPercent == 0 && doc["lineHeight"].isNull() && doc["lineSpacing"].is<uint8_t>()) {
+    lineHeightPercent =
+        legacyYacpLineHeightPercent(doc["lineSpacing"].as<uint8_t>(), fontFamily, sdFontFamilyName[0] != '\0');
   }
   // Dictionary folder name uses a dynamic setting and is loaded by name.
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));
@@ -580,6 +587,12 @@ int CrossPointSettings::getRefreshFrequency() const {
       // counts down from here and never reaches the threshold in practice.
       return std::numeric_limits<int>::max();
   }
+}
+
+uint8_t CrossPointSettings::defaultRefreshAction() {
+  // The Pro panel probe runs after settings load. Select the stored request
+  // here and leave hardware eligibility to isMagicFlash() after that probe.
+  return gpio.deviceIsX3() || BoardConfig::isX4Pro() ? REFRESH_BW_REINFORCEMENT_2X : REFRESH_FULL;
 }
 
 bool CrossPointSettings::supportsUc8279MagicFlash() const {

@@ -1,6 +1,7 @@
 """Validate automatic and Web moves on synthetic simulator cards only."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 from verify_yacp_simulator_stats import create_fixture
 from yacp_book_profile import DEFAULTS, encode
@@ -123,6 +125,47 @@ def run(program, output, board):
                     (collision_cache/'stats.bin').write_bytes(b'other book statistics')
                     post('/rename', {'path':final, 'name':'collision.epub'}, 500)
                     assert (collision_cache/'stats.bin').read_bytes() == b'other book statistics'
+
+                    def upload(name, data):
+                        boundary = 'YACP-Web-Novels-Test'
+                        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                                'Content-Type: application/octet-stream\r\n\r\n').encode()
+                        body = head + data + f'\r\n--{boundary}--\r\n'.encode()
+                        request = Request(base + '/upload?' + urlencode({'path': '/read'}), data=body,
+                                          headers={'Content-Type': f'multipart/form-data; boundary={boundary}'})
+                        with urlopen(request, timeout=5) as response:
+                            assert response.status == 200, response.read()
+
+                    # Web Novels stages every new or updated EPUB as <name>.epub.new.
+                    novel = '/read/plugin.epub'
+                    staged = novel + '.new'
+                    post('/delete', {'path': staged}, 500)  # No partial file on the new card.
+                    upload('plugin.epub.new', immutable[-1])
+                    post('/delete', {'path': novel}, 500)  # The first upload has no predecessor.
+                    post('/rename', {'path': staged, 'name': 'plugin.epub'})
+                    assert (sd/novel[1:]).read_bytes() == immutable[-1]
+                    assert not (sd/staged[1:]).exists()
+                    assert (sd/'.crosspoint/library.dirty').is_file()
+
+                    novel_cache, _, _, novel_bookmarks = paths(sd, novel)
+                    novel_cache.mkdir(parents=True, exist_ok=True)
+                    (novel_cache/'progress.bin').write_bytes(b'reading location')
+                    (novel_cache/'stats_v6.bin').write_bytes(b'reading history')
+                    novel_bookmarks.write_text('[]')
+                    changed = BytesIO(immutable[-1])
+                    with ZipFile(changed, 'a') as updated:
+                        updated.comment = b'Updated novel fixture'
+                    upload('plugin.epub.new', changed.getvalue())
+                    post('/rename', {'path': staged, 'name': 'plugin.epub'}, 409)
+                    assert (sd/novel[1:]).read_bytes() == immutable[-1]
+                    assert (sd/staged[1:]).read_bytes() == changed.getvalue()
+                    post('/delete', {'path': novel})
+                    post('/rename', {'path': staged, 'name': 'plugin.epub'})
+                    assert (sd/novel[1:]).read_bytes() == changed.getvalue()
+                    assert (novel_cache/'progress.bin').read_bytes() == b'reading location'
+                    assert (novel_cache/'stats_v6.bin').read_bytes() == b'reading history'
+                    assert novel_bookmarks.read_text() == '[]'
+                    assert not (sd/staged[1:]).exists()
                 process.wait(timeout=35)
                 assert process.returncode == 0
             finally:

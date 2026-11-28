@@ -1,0 +1,24 @@
+{
+  "release": "YACP 2.0 beta 4",
+  "tag": "v2.0.0-yacp.816",
+  "source_fingerprint": "d9bedd1a52b575d48b4ce37b37a3f1f008f02a0103e94f072cff8e3866f7bdbf",
+  "sdk_commit": "5e94fe7480f019c89fbf691aef87523eb1b46704",
+  "previous_release_source_commit": "c753de8dc084c8c17d7190a04f96af03c12f4958",
+  "binaries": [
+    {
+      "name": "YACP-2.0.0-yacp.815-X3-X4-Original.bin",
+      "environment": "tiny",
+      "version": "2.0.0-yacp.815",
+      "sha256": "c590d1886953432c30d6e241bb72cbadecce23725786de7deaf618429162035b",
+      "bytes": 6214864
+    },
+    {
+      "name": "YACP-2.0.0-yacp.816-X4-Pro.bin",
+      "environment": "x4pro",
+      "version": "2.0.0-yacp.816",
+      "sha256": "88ae4391f4b62190cebf8734aaaf61b02ac4c7e37df762e09c8e81a26ebbea2d",
+      "bytes": 6324640
+    }
+  ],
+  "build_context": "The guarded builder reserved a distinct embedded version for each model. Git and Windows line endings may differ; no functional local overrides were used."
+}

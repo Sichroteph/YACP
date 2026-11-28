@@ -1361,6 +1361,8 @@ void CrossPointWebServer::handleRename() const {
   }
 
   file.close();
+  // A staged EPUB can become visible when its move journal is recovered.
+  if (library::isLibraryBookFile(newPath.c_str())) library::markLibraryIndexDirty();
   const bool success = BookPathMove::move(itemPath.c_str(), newPath.c_str());
 
   if (success) {

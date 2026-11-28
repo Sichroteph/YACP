@@ -19,6 +19,7 @@ class YacpHomeActivity final : public Activity {
   ReadingInfo readingInfo;
   ReadingInfo loadReadingInfo(size_t index) const;
   bool firstRender = true;
+  bool cleanAfterMenu = false;
   const bool cleanInitialRefresh;
   Rect cardRect() const;
   Rect statsRect() const;

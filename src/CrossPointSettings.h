@@ -595,6 +595,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   int getRefreshFrequency() const;
   // Raw cadence and AA fields retain the Classic preferences, including book
   // overrides. Readers and settings displays use these effective values.
+  static uint8_t defaultRefreshAction();
   bool supportsUc8279MagicFlash() const;
   bool supportsMagicFlash() const;
   bool isMagicFlash() const;

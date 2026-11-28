@@ -39,7 +39,16 @@ class TextSettingsActivity final : public UiTabListActivity {
     ScreenMargin,
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, GuideDots, PublisherPages, ReaderDark, Count };
+  enum class StyleRow {
+    FocusReading,
+    Hyphenation,
+    EmbeddedStyle,
+    AntiAliasing,
+    GuideDots,
+    PublisherPages,
+    ReaderDark,
+    Count
+  };
 
   // --- UiTabListActivity contract ---
   int listCount() const override;
@@ -54,6 +63,7 @@ class TextSettingsActivity final : public UiTabListActivity {
   void drawFooter() override;
   bool handleButtons() override;
   bool handleCustomInput() override;
+  void navigateButtons() override;
 
   void applyFamily(int listIndex);
   void applySize(int listIndex);

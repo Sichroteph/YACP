@@ -31,16 +31,16 @@
 #endif
 #include <esp_wifi.h>
 #include <time.h>
-#include "WifiCredentialStore.h"
 
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
 
-#include "util/BookPathMove.h"
-#include "util/BootTiming.h"
+#include "WifiCredentialStore.h"
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/reader/ReaderUtils.h"
+#include "util/BookPathMove.h"
+#include "util/BootTiming.h"
 #include "util/LegacyMigration.h"
 #if defined(YACP_PERSONAL_GO)
 #include <ActivityLog.h>
@@ -71,8 +71,8 @@
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
-#include "util/X3WakePage.h"
 #include "util/WakeRefreshTrace.h"
+#include "util/X3WakePage.h"
 
 #if CROSSPOINT_VECTOR_FONTS
 // Rendering (incl. FreeType TTF rasterization) runs on the Arduino loop task.
@@ -446,8 +446,8 @@ static bool showWakeOnlyPage(uint32_t gpioReady, uint32_t sdReady) {
 
 static uint32_t wakeFrameCrc() {
 #ifdef SIMULATOR
-  return credential_integrity::crc32({reinterpret_cast<const char*>(renderer.getFrameBuffer()),
-                                      renderer.getBufferSize()});
+  return credential_integrity::crc32(
+      {reinterpret_cast<const char*>(renderer.getFrameBuffer()), renderer.getBufferSize()});
 #else
   return esp_rom_crc32_le(0, renderer.getFrameBuffer(), renderer.getBufferSize());
 #endif
@@ -465,16 +465,14 @@ static bool loadSleepFrameBuffer(const char* path) {
   HalFile file;
   if (!display.getFrameBuffer() || !Storage.openFileForRead("SLP", path, file)) return false;
   const size_t bufferSize = display.getBufferSize();
-  const bool complete = file.fileSize() == bufferSize &&
-                        file.read(display.getFrameBuffer(), bufferSize) == static_cast<int>(bufferSize);
+  const bool complete =
+      file.fileSize() == bufferSize && file.read(display.getFrameBuffer(), bufferSize) == static_cast<int>(bufferSize);
   const bool closed = file.close();
   Storage.remove(path);
   return closed && complete;
 }
 
-static uint32_t customWakeCrc(uint32_t page, uint32_t oldImage) {
-  return page ^ ((oldImage << 1) | (oldImage >> 31));
-}
+static uint32_t customWakeCrc(uint32_t page, uint32_t oldImage) { return page ^ ((oldImage << 1) | (oldImage >> 31)); }
 
 static bool showSavedReaderPage(const x3_wake::Snapshot& snapshot) {
   wake_refresh_trace::event("preview.attempt", static_cast<int>(snapshot.page.transition));
@@ -511,8 +509,7 @@ static bool showSavedReaderPage(const x3_wake::Snapshot& snapshot) {
     return true;
   }
   const bool moon = snapshot.page.transition == reader_refresh::WakeTransition::Moon;
-  if (!loadSleepFrameBuffer(moon ? SLEEP_FRAME_FILE : COVER_WAKE_FRAME_FILE) ||
-      wakeFrameCrc() != snapshot.frameCrc) {
+  if (!loadSleepFrameBuffer(moon ? SLEEP_FRAME_FILE : COVER_WAKE_FRAME_FILE) || wakeFrameCrc() != snapshot.frameCrc) {
     wake_refresh_trace::event("preview.reject.frame");
     LOG_ERR("SLP", "Reader wake frame missing or corrupt");
     return false;
@@ -543,7 +540,8 @@ static bool showSavedReaderPage(const x3_wake::Snapshot& snapshot) {
     // every pixel to take a differential transition with the opposite target
     // in OLD RAM, and let the completed refresh commit the real text baseline.
     wake_refresh_trace::event(snapshot.page.transition == reader_refresh::WakeTransition::ProCoverFast
-                                  ? "preview.cover.fast" : "preview.custom.gray.fast");
+                                  ? "preview.cover.fast"
+                                  : "preview.custom.gray.fast");
     renderer.invertScreen();
     renderer.cleanupGrayscaleWithFrameBuffer();
     renderer.invertScreen();
@@ -708,15 +706,18 @@ void enterDeepSleep(bool fromTimeout = false) {
     }
   }
 #endif
-  const bool coverMode = SETTINGS.sleepScreen == CrossPointSettings::COVER ||
-                         SETTINGS.sleepScreen == CrossPointSettings::COVER_CUSTOM;
-  const bool proCoverFast = SETTINGS.sleepScreen == CrossPointSettings::COVER &&
-                            BoardConfig::isX4Pro() && SETTINGS.supportsUc8279MagicFlash() && SETTINGS.isMagicFlash();
+  const bool coverMode =
+      SETTINGS.sleepScreen == CrossPointSettings::COVER || SETTINGS.sleepScreen == CrossPointSettings::COVER_CUSTOM;
+  // X3 Custom leaves an image on the panel, like Cover. Retain the reader
+  // page for the same validated UC8253 image-to-text wake path.
+  const bool x3CustomWake = gpio.deviceIsX3() && SETTINGS.sleepScreen == CrossPointSettings::CUSTOM;
+  const bool proCoverFast = SETTINGS.sleepScreen == CrossPointSettings::COVER && BoardConfig::isX4Pro() &&
+                            SETTINGS.supportsUc8279MagicFlash() && SETTINGS.isMagicFlash();
   const bool customMagicWake = BoardConfig::isX4Pro() && SETTINGS.supportsUc8279MagicFlash() &&
                                SETTINGS.isMagicFlash() && !fromTimeout && !isQuickResumeSleep &&
                                SETTINGS.sleepScreen == CrossPointSettings::CUSTOM;
   auto wakeTextPage = stateSaved && gpio.supportsReaderWakePreview() &&
-                              (isQuickResumeSleep || coverMode || customMagicWake)
+                              (isQuickResumeSleep || coverMode || x3CustomWake || customMagicWake)
                           ? activityManager.retainedReaderPage()
                           : reader_refresh::WakeTextPage{};
   wake_refresh_trace::event("sleep.eligible", customMagicWake, wakeTextPage.valid, stateSaved);
@@ -783,10 +784,11 @@ void enterDeepSleep(bool fromTimeout = false) {
     LOG_ERR("WAKETEST", "Could not arm the wake test");
   }
 #endif
-  const bool savedWakeRecord = wakeTextPage.valid &&
+  const bool savedWakeRecord =
+      wakeTextPage.valid &&
       x3_wake::save({wakeTextPage, frameCrc, 0, SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP,
-                    SETTINGS.fadingFix != 0},
-                   wakeMoonBackground);
+                     SETTINGS.fadingFix != 0},
+                    wakeMoonBackground);
   wake_refresh_trace::event("sleep.record", savedWakeRecord);
   wake_refresh_trace::save("/yacp-sleep-trace.txt");
   if (wakeTextPage.valid && !savedWakeRecord) {
@@ -941,7 +943,7 @@ void setup() {
       wakeOnlyDisplayed ||
 #endif
       wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                gpio.verifyPowerButtonWakeup();
+      gpio.verifyPowerButtonWakeup();
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -976,9 +978,9 @@ void setup() {
   boot_timing::mark(boot_timing::SdMount);
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   wake_refresh_trace::event("wake.cause", static_cast<int>(wakeupReason), wakeHoldVerified);
-  const bool allowPreview =
-      isSleepWake && !isSilentReboot && !rebootedFromPanic && bootShortcut == boot_shortcut::Action::None &&
-      !recoveryFirmwareMode;
+  const bool allowPreview = isSleepWake && !isSilentReboot && !rebootedFromPanic &&
+                            bootShortcut == boot_shortcut::Action::None && !recoveryFirmwareMode;
+  const bool previewStoreReady = LegacyMigration::canPreviewSavedReaderPage();
   auto savedPage =
       gpio.supportsReaderWakePreview() ? x3_wake::consume(allowPreview, wakeMoonBackground) : x3_wake::Snapshot{};
   wake_refresh_trace::event("wake.record", savedPage.page.valid, static_cast<int>(savedPage.page.transition),
@@ -1013,14 +1015,14 @@ void setup() {
     // Adopt the fast-painted pixels only if they match the validated cover
     // snapshot. Otherwise let the normal reader repaint the correct page.
     if (!savedPage.page.valid || savedPage.page.transition != reader_refresh::WakeTransition::Cover ||
-        wakeFrameCrc() != savedPage.frameCrc || BookPathMove::hasPending() ||
-        !LegacyMigration::canPreviewSavedReaderPage() || !x3_wake::matchesReaderData(savedPage)) {
+        wakeFrameCrc() != savedPage.frameCrc || BookPathMove::hasPending() || !previewStoreReady ||
+        !x3_wake::matchesReaderData(savedPage)) {
       savedPage.page = {};
     }
   } else
 #endif
-  if (savedPage.page.valid && (wakeHoldVerified || savedPage.clickToWake) &&
-      !BookPathMove::hasPending() && LegacyMigration::canPreviewSavedReaderPage()) {
+      if (savedPage.page.valid && (wakeHoldVerified || savedPage.clickToWake) && !BookPathMove::hasPending() &&
+          previewStoreReady) {
     initializeDisplay(true);
     displayInitialized = true;
     readerWakePreviewDisplayed = showSavedReaderPage(savedPage);
@@ -1045,8 +1047,8 @@ void setup() {
 #endif
   if (!LegacyMigration::run(checkedSleepResume)) {
     setupDisplayAndFonts(false, displayInitialized);
-    activityManager.goToFullScreenMessage(
-        LegacyMigration::sourceBackupFailed() ? tr(STR_BACKUP_STATS_FAILED) : tr(STR_ERROR_GENERAL_FAILURE));
+    activityManager.goToFullScreenMessage(LegacyMigration::sourceBackupFailed() ? tr(STR_BACKUP_STATS_FAILED)
+                                                                                : tr(STR_ERROR_GENERAL_FAILURE));
     return;
   }
   HalSystem::checkPanic();
@@ -1086,14 +1088,16 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   const bool settingsLoaded = SETTINGS.loadFromFile();
-  if (!settingsLoaded && gpio.deviceIsX3() && !Storage.exists(CrossPointSettings::getFilePath())) {
-    // CrossPoint's X3 no-flash reinforcement is YACP's Magic Flash behavior.
+  const uint8_t initialRefreshAction = CrossPointSettings::defaultRefreshAction();
+  if (!settingsLoaded && initialRefreshAction != CrossPointSettings::REFRESH_FULL &&
+      !Storage.exists(CrossPointSettings::getFilePath())) {
+    // Apply the missing-file default as well as fromJson's missing-key default.
     // Existing files, including migrated settings, always retain the user's choices.
     // Keep the Classic cadence and smoothing preferences for a later mode
     // switch. Magic Flash imposes its effective values without erasing them.
-    SETTINGS.refreshAction = CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X;
+    SETTINGS.refreshAction = initialRefreshAction;
     if (!SETTINGS.saveToFile()) {
-      LOG_ERR("MAIN", "Failed to save first X3 settings defaults");
+      LOG_ERR("MAIN", "Failed to save first display-mode defaults");
     }
   }
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
@@ -1229,8 +1233,7 @@ void setup() {
       // panel keeps showing the pre-reboot popup until that first paint lands.
       break;
     case BootResume::SplashlessWake: {
-      if (wakeTextPage.valid && !bookToResume.empty() &&
-          wakeTextPage.book == std::hash<std::string>{}(bookToResume)) {
+      if (wakeTextPage.valid && !bookToResume.empty() && wakeTextPage.book == std::hash<std::string>{}(bookToResume)) {
         allowFastInitialReaderRefresh = true;
         break;
       }
@@ -1246,8 +1249,8 @@ void setup() {
         needsWakeRefresh = true;
       } else if (loadSleepFrameBuffer(SLEEP_FRAME_FILE)) {
         display.setInverted(APP_STATE.sleepFrameInverted);
-        const bool proMagicWake = BoardConfig::isX4Pro() && SETTINGS.isMagicFlash() &&
-                                  APP_STATE.lastSleepFromReader && !display.isInverted();
+        const bool proMagicWake =
+            BoardConfig::isX4Pro() && SETTINGS.isMagicFlash() && APP_STATE.lastSleepFromReader && !display.isInverted();
         if (gpio.deviceIsX3() || proMagicWake) {
           renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;
@@ -1447,9 +1450,9 @@ void loop() {
       String cmd = line.substring(4);
       cmd.trim();
       if (cmd == "BOOT_TIMING") {
-        static constexpr const char* phaseNames[] = {"hardware", "sd_mount", "saved_page_visible", "data_check",
-                                                     "stores", "display", "resume_frame", "routed", "first_paint",
-                                                     "input_loop"};
+        static constexpr const char* phaseNames[] = {"hardware",    "sd_mount",  "saved_page_visible", "data_check",
+                                                     "stores",      "display",   "resume_frame",       "routed",
+                                                     "first_paint", "input_loop"};
         static_assert(sizeof(phaseNames) / sizeof(phaseNames[0]) == boot_timing::PhaseCount);
         logSerial.printf("BOOT_TIMING_MS_FROM_SETUP retained_page=%u\n",
                          static_cast<unsigned>(boot_timing::retainedPage.load(std::memory_order_relaxed)));

@@ -1,5 +1,23 @@
 # YACP changelog
 
+## 2.0 beta 4 (2026-11-28)
+
+YACP prioritizes battery efficiency, responsive reading and avoiding unnecessary work on the reading path.
+
+- Resume migration from 1.8.1 while preserving progress already saved in YACP 2.0.
+- Use the side buttons to switch Text Settings tabs on X3.
+- Use a single full refresh when returning from the Home menu on original X4.
+- Web Novels: EPUBs downloaded from a direct Royal Road link now save correctly.
+
+X4 Classic is temporarily unavailable.
+
+- [X3 / original X4, Standard (recommended)](https://github.com/Sichroteph/YACP/releases/download/v2.0.0-yacp.816/YACP-2.0.0-yacp.815-X3-X4-Original.bin)
+- [X4 Pro, Standard](https://github.com/Sichroteph/YACP/releases/download/v2.0.0-yacp.816/YACP-2.0.0-yacp.816-X4-Pro.bin)
+
+To install over USB, open the [CrossPoint web flasher](https://crosspointreader.com/#flash-tools), select your model, and choose **Custom .bin**.
+
+[Update guide](https://github.com/Sichroteph/YACP/blob/main/docs/installation.md)
+
 ## 2.0 beta 3 (2026-11-27)
 
 YACP prioritizes battery efficiency, responsive reading and avoiding unnecessary work on the reading path.

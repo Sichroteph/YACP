@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstring>
 #include <functional>
+#include <string_view>
 
 #include "BookGallery.h"
 #include "BookmarkUtil.h"
@@ -34,6 +35,7 @@ struct Plan {
   uint8_t record[RECORD_SIZE] = {};
   std::string source[PAIRS];
   std::string target[PAIRS];
+  bool stagedEpub = false;
 };
 uint16_t sourcePresence(const Plan& plan) { return uint16_t(plan.record[5]) | (uint16_t(plan.record[7]) << 8); }
 
@@ -120,9 +122,18 @@ const char* legacyCachePrefix(const std::string& path) {
   return nullptr;
 }
 bool derive(Plan& plan) {
-  if (!validPath(plan.source[0]) || !validPath(plan.target[0]) || sameFatName(plan.source[0], plan.target[0])) return false;
-  const char* prefix = legacyCachePrefix(plan.source[0]);
-  const char* targetPrefix = legacyCachePrefix(plan.target[0]);
+  const auto& source = plan.source[0];
+  const auto& target = plan.target[0];
+  if (!validPath(source) || !validPath(target) || sameFatName(source, target)) return false;
+  // Web uploads can promote <book>.epub.new to the same final EPUB path.
+  // The staging file has no reading state to move. An update can already
+  // have positions, statistics and bookmarks under the final path.
+  constexpr std::string_view stagingSuffix = ".new";
+  plan.stagedEpub = source.size() == target.size() + stagingSuffix.size() && source.starts_with(target) &&
+                    source.ends_with(stagingSuffix) && FsHelpers::hasEpubExtension(target);
+  if (plan.stagedEpub) return true;
+  const char* prefix = legacyCachePrefix(source);
+  const char* targetPrefix = legacyCachePrefix(target);
   if ((prefix == nullptr) != (targetPrefix == nullptr) || (prefix && strcmp(prefix, targetPrefix))) return false;
   if (!prefix) return true;  // Ordinary file rename still gets interruption recovery.
   // Version 1 journals were written by the stand-alone TXT reader.
@@ -198,14 +209,16 @@ bool complete(Plan& plan) {
       return false;
     }
   }
-  if (!FinishedBooksIndex::migratePath(plan.source[0], plan.target[0]) ||
-      !RECENT_BOOKS.updatePath(plan.source[0], plan.target[0], plan.source[1], plan.target[1])) return false;
-  if (APP_STATE.openEpubPath == plan.source[0]) {
-    APP_STATE.openEpubPath = plan.target[0];
-    if (!APP_STATE.saveToFile()) {
-      APP_STATE.openEpubPath = plan.source[0];
-      LOG_ERR("MOVE", "Could not persist open-book path");
-      return false;
+  if (!plan.stagedEpub) {
+    if (!FinishedBooksIndex::migratePath(plan.source[0], plan.target[0]) ||
+        !RECENT_BOOKS.updatePath(plan.source[0], plan.target[0], plan.source[1], plan.target[1])) return false;
+    if (APP_STATE.openEpubPath == plan.source[0]) {
+      APP_STATE.openEpubPath = plan.target[0];
+      if (!APP_STATE.saveToFile()) {
+        APP_STATE.openEpubPath = plan.source[0];
+        LOG_ERR("MOVE", "Could not persist open-book path");
+        return false;
+      }
     }
   }
   if (!Storage.remove(JOURNAL)) {
@@ -267,7 +280,7 @@ bool BookPathMove::move(const std::string& source, const std::string& target) {
   plan->target[0] = target;
   plan->record[4] = JOURNAL_VERSION;
   if (!derive(*plan) || !Storage.exists(source.c_str()) || !inspect(*plan, true) ||
-      !FinishedBooksIndex::canMigratePath(source, target)) {
+      (!plan->stagedEpub && !FinishedBooksIndex::canMigratePath(source, target))) {
     LOG_ERR("MOVE", "Invalid path or existing destination data; nothing moved");
     return false;
   }
@@ -285,16 +298,18 @@ bool BookPathMove::move(const std::string& source, const std::string& target) {
   if (!inspect(*plan, false)) { LOG_ERR("MOVE", "Colliding book identities; nothing moved"); return false; }
   // Immutable copies protect all fields if a normal JSON-store write is torn.
   // Keep them after success; the next move may replace them only with no journal.
-  for (unsigned i = 0; i < 2; ++i) {
-    if (!Storage.exists(METADATA[i])) continue;
-    uint32_t size, hash;
-    if (!digest(METADATA[i], size, hash) || !copyChecked(METADATA[i], SNAPSHOTS[i], size, hash)) {
-      LOG_ERR("MOVE", "Cannot preserve metadata; nothing moved");
-      return false;
+  if (!plan->stagedEpub) {
+    for (unsigned i = 0; i < 2; ++i) {
+      if (!Storage.exists(METADATA[i])) continue;
+      uint32_t size, hash;
+      if (!digest(METADATA[i], size, hash) || !copyChecked(METADATA[i], SNAPSHOTS[i], size, hash)) {
+        LOG_ERR("MOVE", "Cannot preserve metadata; nothing moved");
+        return false;
+      }
+      plan->record[6] |= 1u << i;
+      write32(plan->record + 8 + i * 8, size);
+      write32(plan->record + 12 + i * 8, hash);
     }
-    plan->record[6] |= 1u << i;
-    write32(plan->record + 8 + i * 8, size);
-    write32(plan->record + 12 + i * 8, hash);
   }
   memcpy(plan->record + HEADER_SIZE, source.c_str(), source.size());
   memcpy(plan->record + HEADER_SIZE + PATH_SIZE, target.c_str(), target.size());

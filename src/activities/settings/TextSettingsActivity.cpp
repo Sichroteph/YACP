@@ -33,8 +33,8 @@ constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_LINE_SPACING,          StrId::STR_WORD_SPACING, StrId::STR_CHARACTER_SPACING, StrId::STR_EXTRA_SPACING,
     StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,    StrId::STR_SCREEN_MARGIN};
 constexpr StrId STYLE_ROW_NAME_IDS[] = {
-    StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW, StrId::STR_EMBEDDED_STYLE_NO_PREVIEW,
-    StrId::STR_TEXT_AA_NO_PREVIEW, StrId::STR_GUIDE_READING, StrId::STR_PUBLISHER_PAGE_NUMBERS,
+    StrId::STR_FOCUS_READING,      StrId::STR_HYPHENATION_NO_PREVIEW, StrId::STR_EMBEDDED_STYLE_NO_PREVIEW,
+    StrId::STR_TEXT_AA_NO_PREVIEW, StrId::STR_GUIDE_READING,          StrId::STR_PUBLISHER_PAGE_NUMBERS,
     StrId::STR_READER_DARK_MODE};
 
 int findCurrentFontIndex(const SdCardFontRegistry* registry, const char* sdFontFamilyName, uint8_t fontFamily) {
@@ -200,6 +200,31 @@ bool TextSettingsActivity::handleCustomInput() {
   return handled;
 }
 
+void TextSettingsActivity::navigateButtons() {
+  // Pro has no front navigation pair. Keep its two-button and remote paths
+  // usable; only readers with both physical pairs get independent axes.
+  if ((!gpio.isXteinkDevice() && !BoardConfig::isX4Classic()) || mappedInput.hasRemoteClick()) {
+    UiTabListActivity::navigateButtons();
+    return;
+  }
+
+  using Button = MappedInputManager::Button;
+  // X3 and Classic have a horizontal side pair. Original X4 has the
+  // vertical pair, so its front Left/Right pair changes tabs instead.
+  const bool sideTabs = gpio.hasEdgeSideButtons();
+  const Button previousRow = sideTabs ? Button::Left : Button::Up;
+  const Button nextRow = sideTabs ? Button::Right : Button::Down;
+  const Button previousTab = sideTabs ? Button::Up : Button::Left;
+  const Button nextTab = sideTabs ? Button::Down : Button::Right;
+  const int ringSize = listCount() + 1;
+  buttonNavigator.onPressAndContinuous(
+      {nextRow}, [this, ringSize] { moveRingTo(ButtonNavigator::nextIndex(ringPos(), ringSize)); });
+  buttonNavigator.onPressAndContinuous(
+      {previousRow}, [this, ringSize] { moveRingTo(ButtonNavigator::previousIndex(ringPos(), ringSize)); });
+  buttonNavigator.onPressAndContinuous({nextTab}, [this] { switchTab(1); });
+  buttonNavigator.onPressAndContinuous({previousTab}, [this] { switchTab(-1); });
+}
+
 void TextSettingsActivity::openLineHeightPicker() {
   // Allocate the slider only during an explicit adjustment.
   auto picker = makeUniqueNoThrow<IntervalSelectionActivity>(
@@ -331,7 +356,10 @@ void TextSettingsActivity::drawChrome() {
 }
 
 void TextSettingsActivity::drawFooter() {
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabelText(), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const bool frontTabs = gpio.isXteinkDevice() && !gpio.hasEdgeSideButtons();
+  const auto labels =
+      mappedInput.mapLabels(tr(STR_BACK), confirmLabelText(), frontTabs ? tr(STR_DIR_LEFT) : tr(STR_DIR_UP),
+                            frontTabs ? tr(STR_DIR_RIGHT) : tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
