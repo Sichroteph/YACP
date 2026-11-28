@@ -224,8 +224,7 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
 // Centre hint labels by text height, wrapping to at most two lines.
 void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, const char* label, const int x,
-                              const int boxWidth, const int boxTop, const int boxHeight) {
-  constexpr int textPadding = 4;  // keeps a wrapped label off the button's border
+                              const int boxWidth, const int boxTop, const int boxHeight, const int textPadding) {
   const int maxTextWidth = boxWidth - (textPadding * 2);
 
   const int textHeight = renderer.getTextHeight(fontId);
@@ -458,8 +457,8 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // Header status text (battery percent, right label) stays at the fixed
   // small font like the legacy headers; the uiScale small font is for list
   // subtitles.
-  ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
-  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
+  ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, UI_10_FONT_ID);
+  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, UI_10_FONT_ID);
 
   fui::HeaderProps props;
   props.title = title;

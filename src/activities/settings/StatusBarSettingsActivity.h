@@ -9,9 +9,8 @@ class StatusBarSettingsActivity final : public UiListActivity {
  public:
   explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
-  // Must equal ITEM_COUNT in the .cpp (static_assert'd there) — the max
-  // possible row count (X3 shows all of them).
-  static constexpr int MAX_STATUS_BAR_ITEMS = 10;
+  // Must equal ITEM_COUNT in the .cpp. This is the maximum visible row count.
+  static constexpr int MAX_STATUS_BAR_ITEMS = 11;
 
   void onEnter() override;
   void render(RenderLock&&) override;
@@ -19,7 +18,7 @@ class StatusBarSettingsActivity final : public UiListActivity {
  private:
   OptionPopup optionPopup;
 
-  // Decided on entry: the X3 current entry follows hardware support.
+  // Visible rows are selected on entry according to hardware support.
   int visibleItemCount = 0;
   uint8_t visibleItems_[MAX_STATUS_BAR_ITEMS]{};
 

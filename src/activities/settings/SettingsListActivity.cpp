@@ -5,6 +5,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <string>
 
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
@@ -106,6 +107,19 @@ void SettingsListActivity::drawChrome() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Version rides in the header's trailing label slot: the footer position
   // conflicts with button hints on non-touch devices.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
-                 tr(STR_SETTINGS_TITLE), CROSSPOINT_VERSION);
+  const std::string version = CROSSPOINT_VERSION;
+  const auto marker = version.find("-yacp.");
+  std::string buildLabel;
+  if (marker != std::string::npos) {
+    const auto firstDigit = marker + 6;
+    const auto end = version.find_first_not_of("0123456789", firstDigit);
+    if (end != firstDigit) {
+      buildLabel = version.substr(firstDigit - 1, end == std::string::npos ? end : end - firstDigit + 1);
+    }
+  }
+  const auto* title = tr(STR_SETTINGS_TITLE);
+  const int used = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD) +
+                   2 * (renderer.getTextWidth(UI_10_FONT_ID, buildLabel.c_str()) + metrics.headerSidePadding + 14);
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, title,
+                 !buildLabel.empty() && used < renderer.getScreenWidth() ? buildLabel.c_str() : nullptr);
 }

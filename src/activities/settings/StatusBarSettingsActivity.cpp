@@ -1,6 +1,7 @@
 #include "StatusBarSettingsActivity.h"
 
 #include <GfxRenderer.h>
+#include <HalClock.h>
 #include <HalGPIO.h>
 #include <I18n.h>
 
@@ -9,6 +10,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SettingsList.h"
 #include "activities/reader/BookReadingStats.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -16,14 +18,13 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Bottom status-bar items in their natural order. Reading-clock placement
-// lives separately in Settings > Reader > Clock.
 enum MenuItem {
   ITEM_CHAPTER_PAGE_COUNT = 0,
   ITEM_BOOK_PROGRESS_PERCENTAGE,
   ITEM_PROGRESS_BAR,
   ITEM_PROGRESS_BAR_THICKNESS,
   ITEM_PROGRESS_BAR_POSITION,
+  ITEM_CLOCK,
   ITEM_TITLE,
   ITEM_BATTERY,
   ITEM_XTC_STATUS_BAR,
@@ -42,6 +43,7 @@ const StrId menuNames[FULL_MENU_ITEMS] = {
     StrId::STR_PROGRESS_BAR,
     StrId::STR_PROGRESS_BAR_THICKNESS,
     StrId::STR_PROGRESS_BAR_POSITION,
+    StrId::STR_CLOCK,
     StrId::STR_TITLE,
     StrId::STR_BATTERY,
     StrId::STR_XTC_STATUS_BAR,
@@ -77,6 +79,7 @@ void StatusBarSettingsActivity::onEnter() {
   visibleItemCount = 0;
   for (int item = 0; item < ITEM_COUNT; ++item) {
     if (item == ITEM_BATTERY_CURRENT && !gpio.deviceIsX3()) continue;
+    if (item == ITEM_CLOCK && !halClock.isAvailable()) continue;
     visibleItems_[visibleItemCount++] = static_cast<uint8_t>(item);
   }
 
@@ -162,6 +165,14 @@ void StatusBarSettingsActivity::handleSelection() {
                          SETTINGS.saveToFile();
                        });
       return;
+    case ITEM_CLOCK:
+      optionPopup.show(StrId::STR_CLOCK, STATUS_BAR_CLOCK_VALUES.data(), STATUS_BAR_CLOCK_VALUES.size(),
+                       SETTINGS.statusBarClock, [](int idx) {
+                         if (idx == SETTINGS.statusBarClock) return;
+                         SETTINGS.statusBarClock = idx;
+                         SETTINGS.saveToFile();
+                       });
+      return;
     case ITEM_BATTERY:
       SETTINGS.statusBarBattery = (SETTINGS.statusBarBattery + 1) % 2;
       break;
@@ -197,6 +208,8 @@ std::string StatusBarSettingsActivity::rowValueText(const int index) {
       return I18N.get(progressBarThicknessNames[SETTINGS.statusBarProgressBarThickness]);
     case ITEM_PROGRESS_BAR_POSITION:
       return I18N.get(progressBarPositionNames[SETTINGS.statusBarProgressBarPosition]);
+    case ITEM_CLOCK:
+      return I18N.get(STATUS_BAR_CLOCK_VALUES[SETTINGS.statusBarClock]);
     case ITEM_TITLE:
       return I18N.get(titleNames[SETTINGS.statusBarTitle]);
 

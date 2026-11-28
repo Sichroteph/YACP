@@ -8,6 +8,7 @@
 #include <SdCardFontRegistry.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -24,6 +25,16 @@
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
 #include "util/SlideSwitch.h"
+
+// Clock positions are persisted by enum value and shared by the device and web settings.
+inline constexpr auto STATUS_BAR_CLOCK_VALUES = [] {
+  std::array<StrId, CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT> values{};
+  values[CrossPointSettings::STATUS_BAR_CLOCK_HIDE] = StrId::STR_HIDE;
+  values[CrossPointSettings::STATUS_BAR_CLOCK_RIGHT] = StrId::STR_DIR_RIGHT;
+  values[CrossPointSettings::STATUS_BAR_CLOCK_LEFT] = StrId::STR_DIR_LEFT;
+  values[CrossPointSettings::STATUS_BAR_CLOCK_TOP_CENTER] = StrId::STR_CLOCK_TOP_CENTER;
+  return values;
+}();
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
 // are appended after the built-in fonts. Otherwise only built-in fonts are listed.
