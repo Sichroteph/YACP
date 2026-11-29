@@ -1,5 +1,21 @@
 # YACP changelog
 
+## 2.0 beta 6 (2026-11-29)
+
+YACP prioritizes battery efficiency, responsive reading and avoiding unnecessary work on the reading path.
+
+- Settings uses larger labels and values on readers with physical buttons.
+- An incomplete upgrade from YACP 1.8.1 can recover reading history and matching book positions even when one older position differs. Positions already saved in 2.0 are kept.
+
+If you're upgrading from YACP 1.8.1, use this beta and follow the [update guide](https://github.com/Sichroteph/YACP/blob/main/docs/installation.md).
+
+- [X3 / original X4, Standard (recommended)](https://github.com/Sichroteph/YACP/releases/download/v2.0.0-yacp.834/YACP-2.0.0-yacp.833-X3-X4-Original.bin)
+- [X4 Pro, Standard](https://github.com/Sichroteph/YACP/releases/download/v2.0.0-yacp.834/YACP-2.0.0-yacp.834-X4-Pro.bin)
+
+To install over USB, open the [CrossPoint web flasher](https://crosspointreader.com/#flash-tools), select your model, and choose **Custom .bin**.
+
+X4 Classic is temporarily unavailable.
+
 ## 2.0 beta 5 (2026-11-28)
 
 YACP prioritizes battery efficiency, responsive reading and avoiding unnecessary work on the reading path.

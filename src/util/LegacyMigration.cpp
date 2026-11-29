@@ -74,6 +74,7 @@ struct Migration {
   const char* sourceRoot = ORIGINAL;
   const char* targetRoot = STAGING;
   bool retryingFallback = false;
+  const char* fallbackComparisonRoot = nullptr;
   static constexpr const char* RECOVERY = "/.yacp-recovery-v1/pending";
   static constexpr const char* RECOVERED = "/.yacp-reading-v1/recovery-complete-v1";
   static constexpr const char* REPAIR = "/.yacp-reentry-v2/pending";
@@ -728,7 +729,7 @@ struct Migration {
     return credentials("wifi") && credentials("opds") && credentials("koreader");
   }
 
-  bool profile(const std::string& source, const std::string& target, unsigned& mode) {
+  bool profile(const std::string& source, const std::string& target, unsigned& mode, bool import = true) {
     mode = 0;
     const std::string path = source + "/reader_settings.bin";
     if (!Storage.exists(path.c_str())) return true;
@@ -745,6 +746,7 @@ struct Migration {
       mode = raw[4];
       if (mode > 2) return review(path, "unknown_render_mode");
     }
+    if (!import) return true;
     JsonMemory globalMemory;
     JsonDocument global(&globalMemory);
     if (!io.readJson(std::string(targetRoot) + "/settings.json", global)) return false;
@@ -866,6 +868,17 @@ struct Migration {
     }
     if (!Storage.exists(source.c_str())) source = c3Source;
     if (!Storage.exists(source.c_str())) return true;
+    std::string counterpart;
+    if (fallbackComparisonRoot) {
+      const auto other = std::string(fallbackComparisonRoot) + "/" + key;
+      const auto fnv = other + std::to_string(pathHash(path)), c3 = other + std::to_string(gccHash(path));
+      if (fnv != c3 && Storage.exists(fnv.c_str()) && Storage.exists(c3.c_str()) && !sameTree(fnv, c3))
+        return review(path, "contradictory_legacy_caches");
+      counterpart = Storage.exists(fnv.c_str()) ? fnv : c3;
+    }
+    const bool positionChanged = fallbackRecordDiffers(source, counterpart, "progress.bin") ||
+                                 fallbackRecordDiffers(source, counterpart, "progress.bin.bak");
+    if (positionChanged && !review(path, "legacy_position_conflict_retained")) return false;
     const bool plainText = !strcmp(kind, "txt");
     const std::string target =
         std::string(targetRoot) + "/" + (plainText ? "epub_" : key) + std::to_string(std::hash<std::string>{}(path));
@@ -880,7 +893,8 @@ struct Migration {
     if (!io.append(target + "/migration-source-path", reinterpret_cast<const uint8_t*>(path.data()), path.size()))
       return false;
     if (plainText) {
-      if (!copyTextStats(source, target)) return false;
+      if (!copyLegacyBookStats(source, counterpart, target)) return false;
+      if (positionChanged) return true;
       const std::string saved = source + "/progress.bin";
       if (!Storage.exists(saved.c_str())) return true;
       TextRecord record;
@@ -896,17 +910,16 @@ struct Migration {
       ++positions;
       return true;
     }
-    if (strcmp(kind, "epub") != 0) return fixedProgress(path, source, target);
+    if (strcmp(kind, "epub") != 0) return positionChanged || fixedProgress(path, source, target);
     ++books;
-    for (const char* name :
-         {"stats.bin", "stats_v2.bin", "stats_v3.bin", "stats_v4.bin", "stats_v5.bin", "stats_v6.bin"}) {
-      for (const char* suffix : {"", ".bak"}) {
-        const std::string input = source + "/" + name + suffix;
-        if (Storage.exists(input.c_str()) && !io.copy(input, target + "/" + name + suffix)) return false;
-      }
-    }
+    if (!copyLegacyBookStats(source, counterpart, target)) return false;
+    const bool profileChanged = fallbackRecordDiffers(source, counterpart, "reader_settings.bin");
+    if (profileChanged && !review(source + "/reader_settings.bin", "legacy_book_preferences_conflict_retained"))
+      return false;
     unsigned mode = 0;
-    if (!profile(source, target, mode)) return false;
+    if (!profile(source, target, mode, !profileChanged)) return false;
+    if (positionChanged) return true;
+    if (legacyEpubAnchorDiffers(source, counterpart, mode)) return review(path, "legacy_anchor_conflict_retained");
     auto epub = makeUniqueNoThrow<Epub>(path, targetRoot);
     if (!epub) {
       LOG_ERR("MIG", "Cannot allocate EPUB metadata reader");
@@ -1171,7 +1184,48 @@ struct Migration {
     }
     return true;
   }
-  bool sameTree(const std::string& a, const std::string& b, unsigned depth = 0, bool readingOnly = false) {
+  bool fallbackRecordDiffers(const std::string& source, const std::string& counterpart, const char* name) {
+    if (counterpart.empty()) return false;
+    const auto a = source + "/" + name, b = counterpart + "/" + name;
+    return Storage.exists(a.c_str()) && Storage.exists(b.c_str()) && !sameFile(a, b);
+  }
+  unsigned cachedRenderMode(const std::string& cache) {
+    uint8_t profile[86];
+    const auto path = cache + "/reader_settings.bin";
+    if (!Storage.exists(path.c_str()) || readSmall(path, profile, sizeof(profile)) != sizeof(profile) ||
+        profile[0] != 2 || !(profile[1] & 4))
+      return 0;
+    return profile[4];
+  }
+  bool legacyEpubAnchorDiffers(const std::string& source, const std::string& counterpart, unsigned mode) {
+    if (counterpart.empty() || !Storage.exists((counterpart + "/progress.bin").c_str())) return false;
+    uint8_t saved[10];
+    const int length = readSmall(source + "/progress.bin", saved, sizeof(saved));
+    if ((length != 4 && length != 6) || u16(saved + 2) == 0) return false;
+    const auto from = section(source, u16(saved), mode);
+    const auto other = section(counterpart, u16(saved), cachedRenderMode(counterpart));
+    return Storage.exists(from.c_str()) && Storage.exists(other.c_str()) &&
+           cachedLine(from, u16(saved + 2), line, sizeof(line)) &&
+           cachedLine(other, u16(saved + 2), reinterpret_cast<char*>(io.b), sizeof(io.b)) &&
+           strcmp(line, reinterpret_cast<const char*>(io.b));
+  }
+  bool copyLegacyBookStats(const std::string& source, const std::string& counterpart, const std::string& target) {
+    for (const char* name :
+         {"stats.bin", "stats_v2.bin", "stats_v3.bin", "stats_v4.bin", "stats_v5.bin", "stats_v6.bin"}) {
+      for (const char* suffix : {"", ".bak"}) {
+        const std::string leaf = std::string(name) + suffix;
+        const std::string input = source + "/" + leaf;
+        if (!Storage.exists(input.c_str())) continue;
+        if (fallbackRecordDiffers(source, counterpart, leaf.c_str())) {
+          if (!review(input, "legacy_book_history_conflict_retained")) return false;
+        } else if (!io.copy(input, target + "/" + leaf)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  bool sameTree(const std::string& a, const std::string& b, unsigned depth = 0) {
     if (depth > 12 || a.size() > 480 || b.size() > 480) return false;
     // Check both directions, including empty folders and unexpected files.
     for (unsigned side = 0; side < 2; ++side) {
@@ -1195,18 +1249,10 @@ struct Migration {
         position = dir.position();
         if (!item.close() || !dir.close()) return false;
         if (leaf == "." || leaf == ".." || leaf.find('/') != std::string::npos) return false;
-        const bool record = directory || leaf.rfind("progress.bin", 0) == 0 || leaf.rfind("stats", 0) == 0 ||
-                            leaf.rfind("global_stats.bin", 0) == 0 || leaf.rfind("daily_reading.bin", 0) == 0 ||
-                            leaf == "reader_settings.bin";
-        const bool present = Storage.exists((target + "/" + leaf).c_str());
-        // Regenerated chapters and removed caches do not contradict a reading
-        // store. Compare shared reading records, rather than cache availability.
-        if (!readingOnly || (record && present)) {
-          if (side ? !present
-                   : !(directory ? sameTree(source + "/" + leaf, target + "/" + leaf, depth + 1, readingOnly)
-                                 : sameFile(source + "/" + leaf, target + "/" + leaf)))
-            return false;
-        }
+        if (side ? !Storage.exists((target + "/" + leaf).c_str())
+                 : !(directory ? sameTree(source + "/" + leaf, target + "/" + leaf, depth + 1)
+                               : sameFile(source + "/" + leaf, target + "/" + leaf)))
+          return false;
         dir = Storage.open(source.c_str());
         if (!dir) return false;
       }
@@ -1214,15 +1260,15 @@ struct Migration {
     }
     return true;
   }
-  bool legacy181(const char* root) {
-    if (Storage.exists((std::string(root) + "/settings.json").c_str()) ||
-        Storage.exists((std::string(root) + "/migration-ready").c_str()))
-      return false;
+  unsigned legacy181Variant(const char* root) {
+    if (Storage.exists((std::string(root) + "/migration-ready").c_str())) return 0;
     JsonMemory memory;
     JsonDocument doc(&memory);
-    if (!io.readJson(std::string(root) + "/crossink-settings.json", doc)) return false;
+    if (!io.readJson(std::string(root) + "/crossink-settings.json", doc)) return 0;
     const char* version = doc["buttonLayoutPromptVersion"] | "";
-    return !strcmp(version, "1.8.1-yacp.8-tiny") || !strcmp(version, "1.8.1-yacp.9-xlarge");
+    if (!strcmp(version, "1.8.1-yacp.8-tiny")) return 1;
+    if (!strcmp(version, "1.8.1-yacp.9-xlarge")) return 2;
+    return 0;
   }
   bool readGlobal(const std::string& root, uint8_t* data) {
     for (const char* suffix : {"", ".bak"}) {
@@ -1237,29 +1283,70 @@ struct Migration {
     }
     return false;
   }
-  bool selectFallbackSource(const char*& source) {
-    if (!marker(std::string(ROOT) + "/intent") || !legacy181(ORIGINAL) || marker(std::string(ROOT) + "/complete"))
+  struct FallbackSource {
+    const char* root = ORIGINAL;
+    const char* comparison = nullptr;
+    bool globalHistory = true;
+    bool dailyHistory = true;
+    bool preferencesDiffer = false;
+  };
+  bool selectFallbackSource(FallbackSource& source) {
+    if (!marker(std::string(ROOT) + "/intent") || Storage.exists((std::string(ROOT) + "/complete").c_str()) ||
+        Storage.exists((std::string(ORIGINAL) + "/settings.json").c_str()))
       return false;
-    source = ORIGINAL;
-    if (!Storage.exists("/.crosspoint")) return true;
-    if (!legacy181("/.crosspoint") || !sameFile(std::string(ORIGINAL) + "/crossink-settings.json", CROSSINK_SETTINGS))
-      return false;
-    if (!sameTree(ORIGINAL, "/.crosspoint", 0, true)) {
-      // The archive is the pre-import snapshot. A live legacy store is accepted
-      // as its continuation only with increasing cumulative reading counters.
-      // Otherwise there is no evidence establishing which source to import.
-      if (!readGlobal(ORIGINAL, io.a) || !readGlobal("/.crosspoint", io.b)) return false;
-      bool increased = false;
-      for (unsigned offset = 1; offset <= 13; offset += 4) {
-        if (u32(io.b + offset) < u32(io.a + offset)) return false;
-        increased = increased || u32(io.b + offset) > u32(io.a + offset);
-      }
-      if (!increased) return false;
+    const auto variant = legacy181Variant(ORIGINAL);
+    if (!variant) return false;
+    constexpr const char* live = "/.crosspoint";
+    if (!Storage.exists(live)) return true;
+    if (legacy181Variant(live) != variant) return false;
+    const bool samePreferences = sameFile(std::string(ORIGINAL) + "/crossink-settings.json", CROSSINK_SETTINGS);
+    const bool nativeSettings = Storage.exists(NATIVE_SETTINGS);
+    const bool archivedGlobal = readGlobal(ORIGINAL, io.a);
+    const bool liveGlobal = readGlobal(live, io.b);
+    const bool bothGlobal = archivedGlobal && liveGlobal;
+    const bool sameGlobal = bothGlobal && !memcmp(io.a, io.b, 159);
+    bool monotonic = bothGlobal && samePreferences && !nativeSettings;
+    bool increased = false;
+    bool recordedGlobal = false;
+    for (unsigned offset = 1; offset <= 13; offset += 4) {
+      monotonic = monotonic && u32(io.b + offset) >= u32(io.a + offset);
+      increased = increased || u32(io.b + offset) > u32(io.a + offset);
+      recordedGlobal = recordedGlobal || u32(io.a + offset) != 0;
     }
-    source = "/.crosspoint";
+    auto days = makeUniqueNoThrow<uint8_t[]>(2938);
+    if (!days) return false;
+    const bool archivedDaily = readDaily(ORIGINAL, days.get()) > 0;
+    const bool liveDaily = readDaily(live, days.get() + 1469) > 0;
+    const bool bothDaily = archivedDaily && liveDaily;
+    const bool sameDaily = bothDaily && !memcmp(days.get(), days.get() + 1469, 1469);
+    bool recordedDaily = false;
+    for (unsigned i = 0; sameDaily && !recordedDaily && i < 730; ++i)
+      recordedDaily = u16(days.get() + 9 + 2 * i) != 0;
+    source.preferencesDiffer = !samePreferences || nativeSettings;
+    if (monotonic && increased) {
+      // Preserve the supported rollback with advancing cumulative totals.
+      source.root = live;
+      source.comparison = ORIGINAL;
+      source.dailyHistory = liveDaily;
+      return true;
+    }
+    // Settings alone do not bridge conflicting histories or a mixed directory.
+    if (source.preferencesDiffer && !(sameGlobal && recordedGlobal) && !(sameDaily && recordedDaily)) return false;
+    if (!sameGlobal && !sameDaily && (bothGlobal || bothDaily)) return false;
+    source.comparison = live;
+    source.globalHistory = sameGlobal;
+    source.dailyHistory = sameDaily;
     return true;
   }
-  bool mergeRecoveredFiles(const std::string& source, const std::string& target, unsigned depth = 0) {
+  bool hasNativeBookHistory(const std::string& cache) {
+    // Any format the reader can open outranks an imported older history. A
+    // backup can be the only native copy, just as it can for progress.
+    for (const char* leaf : {"stats_v6.bin", "stats_v6.bin.bak", "stats_v5.bin", "stats_v4.bin", "stats.bin"})
+      if (Storage.exists((cache + "/" + leaf).c_str())) return true;
+    return false;
+  }
+  bool mergeRecoveredFiles(const std::string& source, const std::string& target, const std::string& native,
+                           unsigned depth = 0) {
     if (depth > 12 || source.size() > 480 || target.size() > 480) return false;
     auto dir = Storage.open(source.c_str());
     if (!dir || !dir.isDirectory() || !Storage.ensureDirectoryExists(target.c_str())) return false;
@@ -1290,8 +1377,10 @@ struct Migration {
           // generation beside a newer user's profile, even if its slot is empty.
           if (depth == 1 && source == std::string(targetRoot) + "/book_profiles" && Storage.exists(dst.c_str())) {
             if (!review(source + "/" + leaf, "existing_2_0_profile_retained")) return false;
-          } else if (!mergeRecoveredFiles(source + "/" + leaf, dst, depth + 1))
+          } else if (!mergeRecoveredFiles(source + "/" + leaf, dst, native + "/" + leaf, depth + 1))
             return false;
+        } else if (depth == 1 && leaf.rfind("stats", 0) == 0 && hasNativeBookHistory(native)) {
+          if (!review(source + "/" + leaf, "existing_2_0_book_history_retained")) return false;
         } else if ((leaf == "progress.bin" || leaf == "progress.bin.bak" || leaf == "finished_books.bin") &&
                    (Storage.exists(
                         (target + "/" + (leaf == "finished_books.bin" ? "finished_books.bin" : "progress.bin"))
@@ -1377,7 +1466,7 @@ struct Migration {
     if (marker(RECOVERED)) return true;
     // An invalid receipt is ambiguous: never add historical totals a second time.
     if (Storage.exists(RECOVERED) || Storage.exists(before.c_str())) return false;
-    const char* source = nullptr;
+    FallbackSource source;
     if (!selectFallbackSource(source)) {
       LOG_INF("MIG", "No unambiguous 1.8.1 recovery source; all stores retained");
       return true;
@@ -1389,15 +1478,25 @@ struct Migration {
       const auto history = nextSnapshot("/.yacp-recovery-v1/history");
       if (history.empty() || !Storage.rename(RECOVERY, history.c_str())) return false;
     }
-    if (!copyTree(source, pending + "/legacy") || !copyTree(reading_data::fallbackRoot, pending + "/native"))
+    const auto legacy = pending + "/legacy", converted = pending + "/converted", native = pending + "/native";
+    const auto comparison = pending + "/legacy-comparison";
+    const bool snapshotLiveComparison = source.comparison && source.root == ORIGINAL;
+    if (!copyTree(source.root, legacy) || !copyTree(reading_data::fallbackRoot, native) ||
+        (snapshotLiveComparison && !copyTree(source.comparison, comparison)))
       return false;
     checkpoint("recovery-snapshots");
-    const auto legacy = pending + "/legacy", converted = pending + "/converted", native = pending + "/native";
     sourceRoot = legacy.c_str();
     targetRoot = converted.c_str();
+    fallbackComparisonRoot = snapshotLiveComparison ? comparison.c_str() : source.comparison;
     retryingFallback = true;
     // Invalid old networking/recents do not prevent reading-data recovery.
-    if (!Storage.ensureDirectoryExists(targetRoot) || !settings() || !scan("/") || !unknownCaches()) return false;
+    if (!Storage.ensureDirectoryExists(targetRoot) || !settings()) return false;
+    if (source.preferencesDiffer && !review(legacy + "/crossink-settings.json", "legacy_preferences_conflict_retained"))
+      return false;
+    if ((!source.globalHistory && !review(legacy + "/global_stats.bin", "legacy_global_history_not_concordant")) ||
+        (!source.dailyHistory && !review(legacy + "/daily_reading.bin", "legacy_daily_history_not_concordant")) ||
+        !scan("/") || !unknownCaches())
+      return false;
     checkpoint("recovery-converted");
     // Copy native files except history, which is combined separately into a
     // fresh destination. No overwrites or deletion are needed at any point.
@@ -1408,7 +1507,9 @@ struct Migration {
       if (Storage.exists(path.c_str()) && !Storage.rename(path.c_str(), (pending + "/" + file).c_str())) return false;
     }
     const auto& merged = prepared;
-    if (!recoverGlobalHistory(native, merged) || !recoverDailyHistory(native, merged)) return false;
+    if ((source.globalHistory && !recoverGlobalHistory(native, merged)) ||
+        (source.dailyHistory && !recoverDailyHistory(native, merged)))
+      return false;
     // Preserve a native history file verbatim if no supported legacy record was
     // available. Backups are already present and never rotated by recovery.
     for (const char* file : {"global_stats.bin", "daily_reading.bin"}) {
@@ -1416,10 +1517,11 @@ struct Migration {
           !io.copy(native + "/" + file, merged + "/" + file))
         return false;
     }
-    if (!mergeRecoveredFiles(converted, merged)) return false;
+    if (!mergeRecoveredFiles(converted, merged, native)) return false;
     JsonMemory memory;
     JsonDocument report(&memory);
-    report["source"] = source;
+    report["source"] = source.root;
+    if (fallbackComparisonRoot) report["legacyComparisonSnapshot"] = fallbackComparisonRoot;
     report["positions"] = positions;
     report["reviews"] = reviews;
     report["legacySnapshot"] = legacy;

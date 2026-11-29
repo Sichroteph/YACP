@@ -1,0 +1,24 @@
+{
+  "release": "YACP 2.0 beta 6",
+  "tag": "v2.0.0-yacp.834",
+  "source_fingerprint": "eb3b4f8acd69799920784852e1f7b391803e397a3f8e7f7a641a6945efb56437",
+  "sdk_commit": "5e94fe7480f019c89fbf691aef87523eb1b46704",
+  "previous_release_source_commit": "eb90d83741bc86cdfa04513124f481a9ef48a43d",
+  "binaries": [
+    {
+      "name": "YACP-2.0.0-yacp.833-X3-X4-Original.bin",
+      "version": "2.0.0-yacp.833",
+      "environment": "tiny",
+      "sha256": "e76945bab2ae0daf538affacc1828be484968bad0d8de2b2e16e309f217a5ebb",
+      "bytes": 6219120
+    },
+    {
+      "name": "YACP-2.0.0-yacp.834-X4-Pro.bin",
+      "version": "2.0.0-yacp.834",
+      "environment": "x4pro",
+      "sha256": "f900b701f96d12946d7a57cf82f956bc28a9dbdf87af57468cce1e102004ebc4",
+      "bytes": 6327104
+    }
+  ],
+  "build_context": "The guarded builder reserves distinct embedded versions and applies the versioned SDK patches to the pinned SDK. Git and Windows line endings may differ. The local PlatformIO file contains comments only, with no build overrides."
+}
