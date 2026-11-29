@@ -5,6 +5,7 @@
 #include <ReadingDataPath.h>
 #include <esp_mac.h>
 
+#include <array>
 #include <cmath>
 #include <functional>
 
@@ -858,6 +859,7 @@ struct Migration {
     return true;
   }
   bool book(const std::string& path, const char* kind) {
+    if (coexistenceScan) return coexistenceBook(path, kind);
     if (reentry) return repairBook(path, kind);
     const std::string key = std::string(kind) + "_";
     std::string source = std::string(sourceRoot) + "/" + key + std::to_string(pathHash(path));
@@ -1543,6 +1545,392 @@ struct Migration {
     LOG_INF("MIG", "Recovered 1.8.1 reading data: %u convertible positions, %u review records", positions, reviews);
     return true;
   }
+  // A settled coexistence receipt refers to a source generation, never to a
+  // filename alone. The active store can keep changing after activation.
+  static constexpr const char* COEX = "/.yacp-coexistence-v1/pending";
+  static constexpr const char* COEX_RECEIPT = "/.yacp-coexistence-v1/receipt";
+  static constexpr const char* COEX_ACTIVE = "/.yacp-reading-v1/coexistence-source-v1";
+  static constexpr const char* COEX_HISTORY = "/.yacp-coexistence-v1/history";
+  static constexpr const char* NATIVE_READY = "/.crosspoint/migration-ready";
+  static constexpr uint64_t COEX_MERGE = 0x59414350434f5801ull;
+  static constexpr uint64_t COEX_SELECT = 0x59414350434f5802ull;
+  using CoexPlan = std::array<uint64_t, 5>;
+
+  static bool directory(const std::string& path) {
+    if (!Storage.exists(path.c_str())) return false;
+    auto file = Storage.open(path.c_str());
+    return file && file.isDirectory() && file.close();
+  }
+  static bool resumableLegacyActivation() {
+    if (!Storage.exists(RECOVERY)) return false;
+    const std::string pending = RECOVERY;
+    return marker(pending + "/ready") && marker(pending + "/prepared/recovery-complete-v1") &&
+           directory(pending + "/before");
+  }
+  static bool possiblyCoexisting() {
+    const bool hasOtherStore = Storage.exists(reading_data::fallbackRoot) || Storage.exists(RECOVERY);
+    return hasOtherStore && (Storage.exists(NATIVE_READY) || Storage.exists((std::string(ROOT) + "/complete").c_str()));
+  }
+  static bool validCoexPlan(const CoexPlan& plan) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(plan.data());
+    return (plan[0] == COEX_MERGE || plan[0] == COEX_SELECT) && plan[4] == hash32(bytes, 4 * sizeof(uint64_t));
+  }
+  static bool activeCoexGeneration(uint64_t generation) {
+    if (!Storage.exists(COEX_ACTIVE) || !Storage.exists("/.yacp-reading-v1/settings.json")) return false;
+    auto file = Storage.open(COEX_ACTIVE);
+    uint64_t active = 0;
+    if (!file) return false;
+    const bool valid = !file.isDirectory() && file.size() == sizeof(active) &&
+                       file.read(reinterpret_cast<uint8_t*>(&active), sizeof(active)) == sizeof(active);
+    return file.close() && valid && active == generation;
+  }
+  static bool settledIsolatedStore() {
+    if (!Storage.exists(COEX_RECEIPT)) return false;
+    auto file = Storage.open(COEX_RECEIPT);
+    CoexPlan plan{};
+    if (!file) return false;
+    const bool read = !file.isDirectory() && file.size() == sizeof(plan) &&
+                      file.read(reinterpret_cast<uint8_t*>(plan.data()), sizeof(plan)) == sizeof(plan);
+    return file.close() && read && validCoexPlan(plan) && plan[0] == COEX_MERGE && activeCoexGeneration(plan[1]);
+  }
+  void notePossibleLegacyRestore() {
+    const std::string old = std::string(RECOVERY) + "/legacy/crossink-settings.json";
+    const std::string oldGlobal = std::string(RECOVERY) + "/legacy/global_stats.bin";
+    const std::string liveGlobal = "/.crosspoint/global_stats.bin";
+    if (!legacy181Variant("/.crosspoint")) return;
+    if (!Storage.exists(old.c_str())) {
+      LOG_ERR("MIG", "Legacy recovery receipt has no matching snapshot; both stores retained");
+    } else if (!sameFile(old, CROSSINK_SETTINGS) ||
+               (Storage.exists(oldGlobal.c_str()) && Storage.exists(liveGlobal.c_str()) &&
+                !sameFile(oldGlobal, liveGlobal))) {
+      LOG_ERR("MIG", "Previously recovered store and restored legacy source differ; both retained for review");
+    }
+  }
+  bool readCoexPlan(const std::string& path, CoexPlan& plan) {
+    return Storage.exists(path.c_str()) &&
+           readSmall(path, reinterpret_cast<uint8_t*>(plan.data()), sizeof(plan)) == sizeof(plan) &&
+           validCoexPlan(plan);
+  }
+  bool writeCoexPlan(const std::string& path, const CoexPlan& plan) {
+    return io.append(path, reinterpret_cast<const uint8_t*>(plan.data()), sizeof(plan));
+  }
+  bool retire(const char* root, const char* history) {
+    const auto dst = nextSnapshot(history);
+    return !dst.empty() && io.parent(dst) && Storage.rename(root, dst.c_str());
+  }
+  static bool emptyStore(const std::string& root) {
+    auto dir = Storage.open(root.c_str());
+    if (!dir || !dir.isDirectory()) return false;
+    auto item = dir.openNextFile();
+    const bool empty = !item;
+    if (!empty) item.close();
+#ifndef SIMULATOR
+    const bool valid = !dir.hasError();
+#else
+    const bool valid = true;
+#endif
+    return dir.close() && valid && empty;
+  }
+  bool nativePreferences(const std::string& root) {
+    JsonMemory memory;
+    JsonDocument doc(&memory);
+    return !Storage.exists((root + "/crossink-settings.json").c_str()) &&
+           io.readJson(root + "/settings.json", doc) && doc["language"].is<const char*>() &&
+           doc["fontFamily"].is<int>() && doc["fontSize"].is<int>() && doc["lineHeight"].is<int>();
+  }
+  bool digestTree(const std::string& root, uint64_t& digest, unsigned depth = 0, size_t base = 0) {
+    if (depth > 16 || root.size() > 480) return false;
+    if (!depth) base = root.size();
+    auto dir = Storage.open(root.c_str());
+    if (!dir || !dir.isDirectory()) return false;
+    size_t offset = 0;
+    while (true) {
+      if (!dir.seekSet(offset)) return false;
+      auto file = dir.openNextFile();
+      if (!file) {
+#ifndef SIMULATOR
+        if (dir.hasError()) return false;
+#endif
+        break;
+      }
+      if (!file.getName(name, sizeof(name))) return false;
+      const std::string leaf = name, path = root + "/" + leaf;
+      const bool folder = file.isDirectory();
+      offset = dir.position();
+      if (!dir.close() || leaf == "." || leaf == ".." || leaf.find('/') != std::string::npos) return false;
+      // Render caches can be regenerated. They are still copied and retained,
+      // without rereading their image and chapter payloads to identify a generation.
+      if (folder) {
+        if (!file.close()) return false;
+        if (leaf != "sections" && leaf != "images" && leaf != "sleep_images" &&
+            !digestTree(path, digest, depth + 1, base))
+          return false;
+      } else {
+        uint64_t record = pathHash(path.substr(base) + "\n" + std::to_string(file.size()));
+        for (size_t remaining = file.size(); remaining;) {
+          const size_t count = std::min(remaining, sizeof(io.a));
+          if (file.read(io.a, count) != int(count)) return false;
+          for (size_t i = 0; i < count; ++i) record = (record ^ io.a[i]) * 1099511628211ull;
+          remaining -= count;
+        }
+        if (!file.close()) return false;
+        digest += record;
+      }
+      dir = Storage.open(root.c_str());
+      if (!dir) return false;
+    }
+    return dir.close();
+  }
+  bool coexGeneration(uint64_t& generation) {
+    uint64_t original = 0, current = 0;
+    if (!digestTree(ORIGINAL, original) || !digestTree("/.crosspoint", current)) return false;
+    generation = original * 1099511628211ull + current;
+    return true;
+  }
+  static bool hasHistoryFile(const std::string& root, const char* name) {
+    const auto path = root + "/" + name;
+    return Storage.exists(path.c_str()) || Storage.exists((path + ".bak").c_str());
+  }
+  std::string importedBook(const std::string& path, const std::string& cache) {
+    if (!sameBytes(cache + "/migration-source-path", reinterpret_cast<const uint8_t*>(path.data()), path.size()))
+      return {};
+    for (const auto hash : {pathHash(path), uint64_t(gccHash(path))}) {
+      const auto key = "epub_" + std::to_string(hash);
+      const auto pin = "/.crosspoint/migration-known-caches/" + key;
+      if (!Storage.exists(pin.c_str()) ||
+          !sameBytes(pin, reinterpret_cast<const uint8_t*>(path.data()), path.size()))
+        continue;
+      const auto source = std::string(ORIGINAL) + "/" + key + "/progress.bin";
+      for (const char* suffix : {"", ".bak"}) {
+        const auto file = source + suffix;
+        if (!Storage.exists(file.c_str())) continue;
+        const int size = readSmall(file, sourceReceipt, 10);
+        if (size == 4 || size == 6 || size == 10)
+          return source.substr(0, source.rfind('/'));
+      }
+    }
+    return {};
+  }
+  bool coexistenceAnchor(const std::string& book, const std::string& legacy, uint16_t spine, uint32_t offset) {
+    // Reopen the actual EPUB, independently of either saved metadata cache.
+    // A replaced book or mismatched chapter must not receive a stored offset.
+    auto epub = makeUniqueNoThrow<Epub>(book, std::string(COEX) + "/book-checks");
+    if (!epub || !epub->load(true, true) || spine >= epub->getSpineItemsCount()) return false;
+    auto old = legacy + "/progress.bin";
+    uint8_t data[10]{};
+    int size = Storage.exists(old.c_str()) ? readSmall(old, data, sizeof(data)) : -1;
+    if (size != 4 && size != 6 && size != 10) {
+      old += ".bak";
+      if (!Storage.exists(old.c_str())) return false;
+      size = readSmall(old, data, sizeof(data));
+    }
+    if ((size != 4 && size != 6 && size != 10) || u16(data) >= epub->getSpineItemsCount()) return false;
+    if (size == 10) return offset == u32(data + 6) && spine == u16(data);
+    const auto oldSpine = u16(data), page = u16(data + 2);
+    if (!page) return !offset && spine == oldSpine;
+    if (!anchor) anchor = makeUniqueNoThrow<Anchor>();
+    uint32_t verified = 0;
+    return anchor && cachedLine(section(legacy, oldSpine, cachedRenderMode(legacy)), page, line, sizeof(line)) &&
+           anchor->find(*epub, oldSpine, line, verified) && spine == oldSpine && offset == verified;
+  }
+  bool coexistenceScan = false, coexistenceProof = false, coexistenceHistoryConflict = false;
+  bool coexReview(const std::string& source, const char* reason) {
+    ++reviews;
+    LOG_ERR("MIG", "%s: %s (original retained)", source.c_str(), reason);
+    JsonMemory memory;
+    JsonDocument doc(&memory);
+    doc["source"] = source;
+    doc["reason"] = reason;
+    const auto key = std::to_string(pathHash(source + "/" + reason));
+    return io.writeJson(std::string(COEX) + "/review/" + key + ".json", doc);
+  }
+  bool coexistenceBook(const std::string& path, const char* kind) {
+    if (strcmp(kind, "epub") || (inspecting && coexistenceProof)) return true;
+    const std::string key = "epub_" + std::to_string(std::hash<std::string>{}(path));
+    const auto cache = "/.crosspoint/" + key;
+    const auto primary = cache + "/progress.bin";
+    std::string from = primary;
+    if (!Storage.exists(from.c_str())) from += ".bak";
+    uint8_t saved[10]{};
+    if (!Storage.exists(from.c_str()) || readSmall(from, saved, sizeof(saved)) != sizeof(saved) ||
+        !Storage.exists((cache + "/migration-source-path").c_str()))
+      return true;
+    const auto legacy = importedBook(path, cache);
+    if (legacy.empty()) return true;
+    // The migrated record has already been anchored to the book at this path.
+    // Never attach it to an existing native cache bound to another identity.
+    if (inspecting) {
+      coexistenceProof = true;
+      return true;
+    }
+    const auto dst = std::string(targetRoot) + "/" + key;
+    const auto pin = dst + "/migration-source-path";
+    if (Storage.exists(pin.c_str()) &&
+        !sameBytes(pin, reinterpret_cast<const uint8_t*>(path.data()), path.size()))
+      return coexReview(path, "coexistence_book_identity_conflict");
+    if (hasHistoryFile(dst, "progress.bin")) {
+      const auto active = dst + "/progress.bin";
+      const auto stored = Storage.exists(active.c_str()) ? active : active + ".bak";
+      if (!sameFile(stored, from) && !coexReview(path, "coexistence_active_position_retained")) return false;
+    } else {
+      if (!coexistenceAnchor(path, legacy, u16(saved), u32(saved + 6)))
+        return coexReview(path, "coexistence_book_anchor_conflict");
+      if (!io.copy(from, dst + "/progress.bin") ||
+          (!Storage.exists(pin.c_str()) && !io.copy(cache + "/migration-source-path", pin)))
+        return false;
+      ++positions;
+    }
+    if (coexistenceHistoryConflict || hasNativeBookHistory(dst)) return true;
+    for (const char* suffix : {"", ".bak"}) {
+      const auto stats = cache + "/stats_v6.bin" + suffix;
+      if (Storage.exists(stats.c_str()) && readSmall(stats, sourceReceipt, 73) == 73 && sourceReceipt[0] == 6)
+        return io.copy(stats, dst + "/stats_v6.bin");
+    }
+    return true;
+  }
+  bool historyCoexistence(const std::string& left, const std::string& right, const char* output) {
+    const bool oldGlobal = readGlobal(left, io.a), newGlobal = readGlobal(right, io.b);
+    uint8_t global[159];
+    if (oldGlobal) memcpy(global, io.a, sizeof(global));
+    const bool sameGlobal = oldGlobal && newGlobal && !memcmp(io.a, io.b, sizeof(global));
+    auto days = makeUniqueNoThrow<uint8_t[]>(2938);
+    if (!days) return false;
+    const bool oldDaily = readDaily(left, days.get()) > 0, newDaily = readDaily(right, days.get() + 1469) > 0;
+    const bool sameDaily = oldDaily && newDaily && !memcmp(days.get(), days.get() + 1469, 1469);
+    if (!output) {
+      coexistenceProof = (sameGlobal && u32(global + 5) > 0) || (sameDaily && u32(days.get() + 5) > 0);
+      return true;
+    }
+    // Different native aggregates can overlap. In that case do not mix daily,
+    // global or per-book histories, even when individual files are absent.
+    coexistenceHistoryConflict =
+        (oldGlobal && newGlobal && !sameGlobal) || (oldDaily && newDaily && !sameDaily) ||
+        (!oldGlobal && hasHistoryFile(left, "global_stats.bin")) ||
+        (!newGlobal && hasHistoryFile(right, "global_stats.bin")) ||
+        (!oldDaily && hasHistoryFile(left, "daily_reading.bin")) ||
+        (!newDaily && hasHistoryFile(right, "daily_reading.bin"));
+    if (coexistenceHistoryConflict) return coexReview(left, "coexistence_history_conflict_retained");
+    return (!oldGlobal || newGlobal || io.append(std::string(output) + "/global_stats.bin", global, sizeof(global))) &&
+           (!oldDaily || newDaily || io.append(std::string(output) + "/daily_reading.bin", days.get(), 1469));
+  }
+  bool provenNativeImport() {
+    const auto complete = std::string(ROOT) + "/complete";
+    if (!marker(std::string(ROOT) + "/intent") || !marker(NATIVE_READY) ||
+        (Storage.exists(complete.c_str()) && !marker(complete)) ||
+        !legacy181Variant(ORIGINAL) || Storage.exists((std::string(ORIGINAL) + "/settings.json").c_str()) ||
+        !nativePreferences("/.crosspoint"))
+      return false;
+    {
+      JsonMemory memory;
+      JsonDocument doc(&memory);
+      if (!io.readJson("/.crosspoint/migration-report.json", doc) || (doc["schema"] | 0) != 1 ||
+          strcmp(doc["original"] | "", ORIGINAL) || !doc["positions"].is<unsigned>() ||
+          !doc["books"].is<unsigned>() || !doc["reviews"].is<unsigned>())
+        return false;
+    }
+    if (!historyCoexistence("/.crosspoint", ORIGINAL, nullptr)) return false;
+    if (!coexistenceProof) {
+      coexistenceScan = inspecting = true;
+      const bool scanned = scan("/");
+      coexistenceScan = inspecting = false;
+      if (!scanned) return false;
+    }
+    return coexistenceProof;
+  }
+  bool coexRollback(const std::string& before, const CoexPlan* plan = nullptr) {
+    if (!Storage.exists(reading_data::fallbackRoot) && Storage.exists(before.c_str())) {
+      uint64_t preserved = 0;
+      if (!plan || !digestTree(before, preserved) || preserved != (*plan)[2] ||
+          !Storage.rename(before.c_str(), reading_data::fallbackRoot))
+        return false;
+    }
+    LOG_ERR("MIG", "Coexistence transaction no longer matches its source; both stores retained");
+    return retire(COEX, COEX_HISTORY);
+  }
+  bool coexistence(bool proven) {
+    const std::string pending = COEX, iso = reading_data::fallbackRoot;
+    const auto before = pending + "/before", prepared = pending + "/prepared", planPath = pending + "/ready";
+    CoexPlan plan{};
+    uint64_t generation = 0;
+    if (readCoexPlan(planPath, plan)) {
+      if (!proven || !coexGeneration(generation) || generation != plan[1]) return coexRollback(before, &plan);
+    } else {
+      if (Storage.exists(COEX)) {
+        // No ready receipt can precede detachment. Keep invalid evidence separate.
+        if (!coexRollback(before)) return false;
+      }
+      if (!proven || !directory(iso) || !coexGeneration(generation)) return false;
+      CoexPlan previous{};
+      if (readCoexPlan(COEX_RECEIPT, previous) && previous[0] == COEX_MERGE && previous[1] == generation &&
+          activeCoexGeneration(generation))
+        return true;
+      plan[0] = emptyStore(iso) ? COEX_SELECT : COEX_MERGE;
+      plan[1] = generation;
+      if (!digestTree(iso, plan[2]) || !Storage.ensureDirectoryExists(COEX)) return false;
+      checkpoint("coexistence-planned");
+      if (plan[0] == COEX_MERGE) {
+        if (!nativePreferences(iso) || !copyTree(iso, prepared)) return false;
+        targetRoot = prepared.c_str();
+        if (!historyCoexistence("/.crosspoint", iso, targetRoot)) return false;
+        coexistenceScan = true;
+        const bool converted = scan("/");
+        coexistenceScan = false;
+        targetRoot = STAGING;
+        const auto sourcePin = prepared + "/coexistence-source-v1";
+        if (!converted ||
+            (Storage.exists(sourcePin.c_str()) &&
+             !Storage.rename(sourcePin.c_str(), (pending + "/prior-active-receipt").c_str())) ||
+            !io.append(sourcePin, reinterpret_cast<const uint8_t*>(&generation), sizeof(generation)) ||
+            !digestTree(prepared, plan[3]))
+          return false;
+      }
+      plan[4] = hash32(reinterpret_cast<const uint8_t*>(plan.data()), 4 * sizeof(uint64_t));
+      if (!writeCoexPlan(planPath, plan)) {
+        LOG_ERR("MIG", "Cannot write verified coexistence plan");
+        return false;
+      }
+      checkpoint("coexistence-prepared");
+    }
+    if (!Storage.exists(before.c_str())) {
+      uint64_t active = 0, staged = 0;
+      if (!digestTree(iso, active) || active != plan[2] ||
+          (plan[0] == COEX_MERGE && (!digestTree(prepared, staged) || staged != plan[3])))
+        return coexRollback(before, &plan);
+      if (!Storage.rename(iso.c_str(), before.c_str())) {
+        LOG_ERR("MIG", "Cannot preserve the active coexistence store");
+        return false;
+      }
+      checkpoint("coexistence-detached");
+    }
+    uint64_t preserved = 0;
+    if (!digestTree(before, preserved) || preserved != plan[2]) return coexRollback(before, &plan);
+    if (plan[0] == COEX_MERGE) {
+      uint64_t active = 0;
+      const auto& candidate = Storage.exists(iso.c_str()) ? iso : prepared;
+      if (!digestTree(candidate, active) || active != plan[3] ||
+          (candidate == iso && Storage.exists(prepared.c_str())))
+        return coexRollback(before, &plan);
+      if (candidate == prepared && !Storage.rename(prepared.c_str(), iso.c_str())) {
+        LOG_ERR("MIG", "Cannot activate the prepared coexistence store");
+        return false;
+      }
+    } else if (Storage.exists(iso.c_str())) {
+      return coexRollback(before, &plan);
+    }
+    checkpoint("coexistence-activated");
+    CoexPlan previous{};
+    if (!readCoexPlan(COEX_RECEIPT, previous) || previous != plan) {
+      if (Storage.exists(COEX_RECEIPT) &&
+          !Storage.rename(COEX_RECEIPT, (pending + "/prior-receipt").c_str()))
+        return false;
+      if (!writeCoexPlan(COEX_RECEIPT, plan)) return false;
+    }
+    checkpoint("coexistence-receipt");
+    if (!retire(COEX, COEX_HISTORY)) return false;
+    LOG_INF("MIG", "Coexistence resolved; restored %u positions, %u conflicts retained", positions, reviews);
+    return true;
+  }
+
   bool identifySource(bool& isYacp) {
     // Reuse the bounded boot-only JSON reader; release the document before
     // preparing settings or scanning books. No extra persistent buffer.
@@ -1614,38 +2002,83 @@ struct Migration {
 }  // namespace legacy
 
 bool LegacyMigration::canPreviewSavedReaderPage() {
+  using legacy::Migration;
+  if (Storage.exists(Migration::COEX)) return false;
   if (Storage.exists(reading_data::fallbackRoot)) {
-    // Select the same durable store as run() before consuming any wake files.
-    // Pending imports concern the preserved original store, not this session.
+    if (!Migration::directory(reading_data::fallbackRoot) ||
+        (Migration::possiblyCoexisting() && !Migration::settledIsolatedStore()))
+      return false;
     reading_data::isolated = true;
     return true;
   }
-  return legacy::marker(legacy::CHECKED) && !Storage.exists(legacy::Migration::REPAIR) &&
-         !Storage.exists(legacy::Migration::SOURCE_BACKUP_PENDING) &&
-         !Storage.exists(legacy::Migration::UPGRADE_BACKUP_PENDING);
+  return !Storage.exists(Migration::RECOVERY) && legacy::marker(legacy::CHECKED) &&
+         !Storage.exists(Migration::REPAIR) && !Storage.exists(Migration::SOURCE_BACKUP_PENDING) &&
+         !Storage.exists(Migration::UPGRADE_BACKUP_PENDING);
 }
 
 bool LegacyMigration::run(bool checkedDeepSleepResume) {
+  using legacy::Migration;
   reading_data::isolated = false;
-  if (legacy::marker(legacy::Migration::RECOVERED)) {
-    reading_data::isolated = true;
-    return true;
-  }
-  if (Storage.exists(reading_data::fallbackRoot) || Storage.exists(legacy::Migration::RECOVERY)) {
-    auto migration = makeUniqueNoThrow<legacy::Migration>();
-    if (!migration || !migration->recoverFallback()) {
-      LOG_ERR("MIG", "Reading-data recovery deferred; preserved stores remain available");
-    }
-    reading_data::isolated = true;
-    legacy::failed = false;
-    if (!Storage.ensureDirectoryExists(reading_data::fallbackRoot)) {
-      LOG_ERR("MIG", "Cannot access isolated reading store; originals retained");
-    }
-    return true;
-  }
 #ifdef SIMULATOR
   checkedDeepSleepResume = checkedDeepSleepResume || std::getenv("YACP_TEST_DEEP_RESUME");
 #endif
+  const auto iso = reading_data::fallbackRoot;
+  const bool coexistencePending = Storage.exists(Migration::COEX);
+  const bool isolatedDir = Migration::directory(iso);
+  if (!coexistencePending && checkedDeepSleepResume && isolatedDir && Migration::settledIsolatedStore()) {
+    reading_data::isolated = true;
+    return true;
+  }
+  // A real interrupted v1 activation still owns the previous store.
+  // A ready marker without either snapshot cannot select an isolated store.
+  if (!coexistencePending && !Storage.exists(iso) && Migration::resumableLegacyActivation()) {
+    auto migration = makeUniqueNoThrow<Migration>();
+    if (!migration || !migration->recoverFallback() || !Migration::directory(iso)) return false;
+    reading_data::isolated = true;
+    return true;
+  }
+  bool useCanonical = false;
+  if (coexistencePending || Migration::possiblyCoexisting()) {
+    auto migration = makeUniqueNoThrow<Migration>();
+    if (!migration) return false;
+    const bool proven = migration->provenNativeImport();
+    if (coexistencePending || (proven && isolatedDir)) {
+      const bool resolved = migration->coexistence(proven);
+      if (Migration::directory(iso)) {
+        if (!resolved) LOG_ERR("MIG", "Coexistence deferred; active 2.0 data and originals retained");
+        reading_data::isolated = true;
+        return true;
+      }
+      if (!resolved || !proven) return false;
+    }
+    if (proven) {
+      useCanonical = true;
+      if (Storage.exists(iso))
+        LOG_ERR("MIG", "Invalid isolated path; using proven native data, original retained");
+      if (Storage.exists(Migration::RECOVERY) &&
+          !migration->retire(Migration::RECOVERY, "/.yacp-recovery-v1/history"))
+        LOG_ERR("MIG", "Orphaned recovery journal retained; using proven native data");
+    }
+  }
+  if (!useCanonical && Storage.exists(iso)) {
+    if (!Migration::directory(iso)) {
+      LOG_ERR("MIG", "Isolated reading path is not a directory; original retained");
+      return false;
+    }
+    if (legacy::marker(Migration::RECOVERED)) {
+      if (!checkedDeepSleepResume) {
+        auto migration = makeUniqueNoThrow<Migration>();
+        if (migration) migration->notePossibleLegacyRestore();
+      }
+    } else {
+      auto migration = makeUniqueNoThrow<Migration>();
+      if (!migration || !migration->recoverFallback())
+        LOG_ERR("MIG", "Reading-data recovery deferred; preserved stores remain available");
+    }
+    reading_data::isolated = true;
+    legacy::failed = false;
+    return true;
+  }
   const std::string checked = legacy::CHECKED;
   if (checkedDeepSleepResume && !Storage.exists(legacy::Migration::REPAIR) &&
       !Storage.exists(legacy::Migration::SOURCE_BACKUP_PENDING) && legacy::marker(checked)) {

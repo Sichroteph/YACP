@@ -1,0 +1,25 @@
+{
+  "release": "YACP 2.0 beta 6 migration quick fix",
+  "release_tag": "v2.0.0-yacp.834",
+  "source_tag": "v2.0.0-yacp.841-beta6-migration-quick-fix",
+  "source_fingerprint": "339ead69c242fd358e6a0e56d29a76a67903f8696be80d6ec0610a64f9bb3b36",
+  "sdk_commit": "5e94fe7480f019c89fbf691aef87523eb1b46704",
+  "previous_release_source_commit": "3a08e361a9444b3ed72cb79b80833ccb4bf1c822",
+  "binaries": [
+    {
+      "name": "YACP-2.0.0-yacp.840-X3-X4-Original.bin",
+      "version": "2.0.0-yacp.840",
+      "environment": "tiny",
+      "sha256": "43b696a3a4294a2a1e77239360165da34cb16cf5318b93ffb8497865f839c3fe",
+      "bytes": 6230096
+    },
+    {
+      "name": "YACP-2.0.0-yacp.841-X4-Pro.bin",
+      "version": "2.0.0-yacp.841",
+      "environment": "x4pro",
+      "sha256": "f6b299c02faeb4a2582c76a6825ac92ee1dc341574d8efcd8beac3090bd6a139",
+      "bytes": 6338400
+    }
+  ],
+  "build_context": "Use the guarded builder and initialize the pinned FreeInk SDK submodule. The builder applies the versioned SDK patches. Build numbers are reserved separately for each profile. Git and Windows line endings may differ. The local PlatformIO file is comment-only and excluded by repository policy."
+}
