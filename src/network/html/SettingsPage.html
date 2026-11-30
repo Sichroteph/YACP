@@ -34,6 +34,11 @@
 <main class="page-content">
 
 
+  <div class="card" id="category-container" style="display:none;">
+    <label for="settings-category">Category</label>
+    <select id="settings-category" disabled></select>
+  </div>
+
   <div id="settings-container">
     <div class="loader-container">
       <span class="loader"></span>
@@ -247,11 +252,11 @@
     markChanged();
   }
 
-  function syncDisplayMode(changed) {
+  function syncDisplayMode(changed, keys = ['refreshFrequency', 'textAntiAliasing']) {
     const mode = findSetting('displayMode');
     if (!mode || mode.magicFlashAvailable === false) return;
     const magic = getControlValue('displayMode') === 0;
-    ['refreshFrequency', 'textAntiAliasing'].forEach(function(key) {
+    keys.forEach(function(key) {
       const setting = findSetting(key);
       const el = document.getElementById('setting-' + key);
       if (!setting || !el) return;
@@ -264,54 +269,77 @@
     });
   }
 
+  const categoryPicker = document.getElementById('settings-category');
+  const loadedCategories = new Map();
+  let shownCategory;
+
+  async function showCategory(id) {
+    const container = document.getElementById('settings-container');
+    if (!loadedCategories.has(id)) {
+      const response = await fetch('/api/settings?category=' + encodeURIComponent(id));
+      if (!response.ok) throw new Error('Failed to load settings: ' + response.status);
+      const settings = await response.json();
+      const card = document.createElement('div');
+      card.className = 'card';
+      let html = '<h2>' + escapeHtml(categoryPicker.selectedOptions[0].textContent) + '</h2>';
+      settings.forEach(function(s) {
+        originalValues[s.key] = s.value;
+        allSettings.push(s);
+        html += '<div class="setting-row" id="row-setting-' + s.key + '">' +
+          '<span class="setting-name"><label for="setting-' + s.key + '">' + escapeHtml(s.name) + '</label>' +
+            (s.availabilityHint ? '<small class="mode-hint">' + escapeHtml(s.availabilityHint) + '</small>' : '') +
+            (s.disabledHint ? '<small class="mode-hint" id="mode-hint-' + s.key + '"></small>' : '') +
+          '</span>' +
+          '<span class="setting-control">' + renderControl(s) + '</span>' +
+          '</div>';
+      });
+      card.innerHTML = html;
+      container.appendChild(card);
+      loadedCategories.set(id, card);
+      if (id === 'display') syncDisplayMode(false, ['refreshFrequency']);
+      if (id === 'reader') syncDisplayMode(false, ['textAntiAliasing']);
+    }
+
+    if (shownCategory) loadedCategories.get(shownCategory).style.display = 'none';
+    loadedCategories.get(id).style.display = '';
+    shownCategory = id;
+    updateSettingsVisibility();
+  }
+
+  categoryPicker.addEventListener('change', async function() {
+    categoryPicker.disabled = true;
+    const save = document.getElementById('saveBtn');
+    const saveWasDisabled = save.disabled;
+    save.disabled = true;
+    try {
+      await showCategory(categoryPicker.value);
+    } catch (e) {
+      categoryPicker.value = shownCategory;
+      showWebToast(e.message, true);
+    } finally {
+      categoryPicker.disabled = false;
+      save.disabled = saveWasDisabled;
+    }
+  });
+
   async function loadSettings() {
     try {
-      const response = await fetch('/api/settings');
-      if (!response.ok) {
-        throw new Error('Failed to load settings: ' + response.status);
-      }
-      allSettings = await response.json();
-
-      // Store original values
-      originalValues = {};
-      allSettings.forEach(function(s) {
-        originalValues[s.key] = s.value;
-      });
-
-      // Group by category
-      const groups = {};
-      allSettings.forEach(function(s) {
-        if (!groups[s.category]) groups[s.category] = [];
-        groups[s.category].push(s);
+      const response = await fetch('/api/settings/categories');
+      if (!response.ok) throw new Error('Failed to load categories: ' + response.status);
+      const categories = await response.json();
+      categories.forEach(function(category) {
+        categoryPicker.add(new Option(category.label, category.id));
       });
 
       const container = document.getElementById('settings-container');
-      let html = '';
-
-      for (const category in groups) {
-        html += '<div class="card"><h2>' + escapeHtml(category) + '</h2>';
-        groups[category].forEach(function(s) {
-          html += '<div class="setting-row" id="row-setting-' + s.key + '">' +
-            '<span class="setting-name"><label for="setting-' + s.key + '">' + escapeHtml(s.name) + '</label>' +
-              (s.availabilityHint ? '<small class="mode-hint">' + escapeHtml(s.availabilityHint) + '</small>' : '') +
-              (s.disabledHint ? '<small class="mode-hint" id="mode-hint-' + s.key + '"></small>' : '') +
-            '</span>' +
-            '<span class="setting-control">' + renderControl(s) + '</span>' +
-            '</div>';
-        });
-        html += '</div>';
-      }
-
-      container.innerHTML = html;
-      syncDisplayMode(false);
-      updateSettingsVisibility();
+      const loader = container.firstElementChild;
+      await showCategory(categoryPicker.value);
+      loader.remove();
+      document.getElementById('category-container').style.display = '';
       document.getElementById('save-container').style.display = '';
       document.getElementById('saveBtn').disabled = true;
       preserveQuickResumeTimeoutOn = getControlValue('quickResumeSleepScreen') === 1;
-      quickResumeTimeoutAutoEnabled = false;
-      if (syncQuickResumeTimeoutForSleepScreen(true, false)) {
-        markChanged();
-      }
+      if (syncQuickResumeTimeoutForSleepScreen(true, false)) markChanged();
     } catch (e) {
       console.error(e);
       document.getElementById('settings-container').innerHTML =
@@ -339,6 +367,7 @@
       return;
     }
 
+    categoryPicker.disabled = true;
     try {
       const response = await fetch('/api/settings', {
         method: 'POST',
@@ -363,6 +392,7 @@
     }
 
     btn.textContent = 'Save Settings';
+    categoryPicker.disabled = false;
   }
 
   // --- Wi-Fi Network Management ---
@@ -650,6 +680,7 @@
     await loadSettings();
     await loadWifiNetworks();
     await loadOpdsServers();
+    categoryPicker.disabled = false;
   })();
 </script>
 </body>

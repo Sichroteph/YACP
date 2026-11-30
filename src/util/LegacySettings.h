@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CrossPointSettings.h"
 #include "LegacyMigrationIo.h"
 #include <cstdlib>
 
@@ -59,15 +60,32 @@ inline bool remap(JsonDocument& doc, const char* key, const int8_t* map, unsigne
 }
 
 inline bool convertSettings(JsonDocument& doc, const char* sourceVersion, int sdRange, bool book = false) {
-  if (!doc.is<JsonObject>() || !fontSize(doc, sourceVersion, sdRange)) return false;
-  static constexpr int8_t sleep[] = {0, 1, 2, 3, 5, 4, -1, -1, -1, 6};
+  if (!doc.is<JsonObject>()) return false;
+  const auto useDefault = [&doc, book](const char* key) {
+    // A per-book profile is a complete preference override. Preserve an
+    // unsupported profile in the archive rather than reconstructing it.
+    if (book) return false;
+    LOG_INF("MIG", "Legacy preference %s unavailable; using 2.0 default", key);
+    doc.remove(key);
+    return true;
+  };
+  if (!fontSize(doc, sourceVersion, sdRange)) {
+    if (!useDefault("fontSize")) return false;
+    doc.remove("sdFontFamilyName");
+    doc.remove("sdFontSizeRange");
+  }
+  static constexpr int8_t sleep[] = {0, 1, 2, 3, 5, 4, -1, -1, -1, 6, -1, CrossPointSettings::DASHBOARD_SLEEP};
   static constexpr int8_t filter[] = {3, 1, 2, 0};
   static constexpr int8_t refresh[] = {0, 1, 2, 3, 4, 6, 5};
   static constexpr int8_t theme[] = {0, 1, 2, 3, -1, -1, 5};
-  if (!remap(doc, "sleepScreen", sleep, sizeof(sleep)) ||
-      !remap(doc, "sleepScreenCoverFilter", filter, sizeof(filter)) ||
-      !remap(doc, "refreshFrequency", refresh, sizeof(refresh)) ||
-      !remap(doc, "uiTheme", theme, sizeof(theme))) return false;
+  // Unsupported sleep modes stay in the original JSON.
+  const auto mapPreference = [&doc, &useDefault](const char* key, const int8_t* map, size_t count) {
+    return remap(doc, key, map, count) || useDefault(key);
+  };
+  if (!mapPreference("sleepScreen", sleep, sizeof(sleep)) ||
+      !mapPreference("sleepScreenCoverFilter", filter, sizeof(filter)) ||
+      !mapPreference("refreshFrequency", refresh, sizeof(refresh)) ||
+      !mapPreference("uiTheme", theme, sizeof(theme))) return false;
   if (!book && doc["uiTheme"].isNull()) doc["uiTheme"] = 5;
   if (!doc["bionicReadingEnabled"].isNull()) doc["focusReadingEnabled"] = doc["bionicReadingEnabled"];
   if (!doc["displayPowerSaving"].isNull() && doc["fadingFix"].isNull()) doc["fadingFix"] = doc["displayPowerSaving"];

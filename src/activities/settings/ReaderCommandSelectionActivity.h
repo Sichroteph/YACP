@@ -9,7 +9,7 @@ class ReaderCommandSelectionActivity final : public UiListActivity {
   StrId title;
   std::span<const StrId> labels;
   uint8_t initial;
-  freeink::ui::ListItem rows[24]{};
+  freeink::ui::ListItem rows[25]{};
 
  public:
   ReaderCommandSelectionActivity(GfxRenderer& renderer, MappedInputManager& input, StrId title,

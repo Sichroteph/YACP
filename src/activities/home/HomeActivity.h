@@ -41,7 +41,7 @@ class HomeActivity final : public Activity {
   const bool cleanInitialRefresh;
 
   // Convert HomeMenuItem to menu index (used in onEnter)
-  static int menuItemToIndex(HomeMenuItem item, bool hasOpdsUrl) {
+  static int menuItemToIndex(HomeMenuItem item, bool hasOpdsUrl, bool showReadingStats) {
     int i = 0;
     if (item == HomeMenuItem::FILE_BROWSER) return i;
     ++i;
@@ -51,8 +51,8 @@ class HomeActivity final : public Activity {
     if (hasOpdsUrl) ++i;
     if (item == HomeMenuItem::FILE_TRANSFER) return i;
     ++i;
-    if (item == HomeMenuItem::READING_STATS) return i;
-    ++i;
+    if (item == HomeMenuItem::READING_STATS) return showReadingStats ? i : 0;
+    if (showReadingStats) ++i;
     if (item == HomeMenuItem::POWER_STATS) return i;
     ++i;
     if (item == HomeMenuItem::DICTIONARY_HISTORY) return i;
@@ -62,13 +62,13 @@ class HomeActivity final : public Activity {
   }
 
   // Convert menu index to HomeMenuItem (used in loop)
-  static HomeMenuItem indexToMenuItem(int idx, bool hasOpdsUrl) {
+  static HomeMenuItem indexToMenuItem(int idx, bool hasOpdsUrl, bool showReadingStats) {
     int i = 0;
     if (idx == i++) return HomeMenuItem::FILE_BROWSER;
     if (idx == i++) return HomeMenuItem::LIBRARY;
     if (hasOpdsUrl && idx == i++) return HomeMenuItem::OPDS_BROWSER;
     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
-    if (idx == i++) return HomeMenuItem::READING_STATS;
+    if (showReadingStats && idx == i++) return HomeMenuItem::READING_STATS;
     if (idx == i++) return HomeMenuItem::POWER_STATS;
     if (idx == i++) return HomeMenuItem::DICTIONARY_HISTORY;
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;
@@ -84,6 +84,7 @@ class HomeActivity final : public Activity {
   void onReadingStatsOpen();
   void onPowerStatsOpen();
 
+  bool showReadingStatsInMenu() const;
   int getMenuItemCount() const;
   HomeMenuLayout getHomeMenuLayout() const;
   bool storeCoverBuffer();    // Store frame buffer for cover image

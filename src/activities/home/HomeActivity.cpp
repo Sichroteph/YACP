@@ -31,8 +31,14 @@
 #include "fontIds.h"
 #include "util/BookProgress.h"
 
+bool HomeActivity::showReadingStatsInMenu() const {
+  // Cover Grid has its own tab layout.
+  return coverGridUi || SETTINGS.trackReadingStats;
+}
+
 int HomeActivity::getMenuItemCount() const {
-  int count = 7;  // Browser, Library, transfer, statistics, autonomy, dictionary history, settings
+  int count = 6;  // Browser, Library, transfer, autonomy, dictionary history, settings
+  if (showReadingStatsInMenu()) ++count;
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -266,7 +272,9 @@ void HomeActivity::onEnter() {
   }
 
   const auto base = static_cast<int>(recentBooks.size());
-  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, hasLibrarySlot());
+  selectorIndex = initialMenuItem == HomeMenuItem::NONE
+                      ? 0
+                      : base + menuItemToIndex(initialMenuItem, hasLibrarySlot(), showReadingStatsInMenu());
 
   // Trigger first update
   requestUpdate();
@@ -327,7 +335,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, hasLibrarySlot())) {
+    switch (indexToMenuItem(menuIndex, hasLibrarySlot(), showReadingStatsInMenu())) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
@@ -553,10 +561,13 @@ void HomeActivity::render(RenderLock&&) {
                             std::bind(&HomeActivity::storeCoverBuffer, this));
 
   // Build menu items dynamically
-  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES),  tr(STR_LIBRARY),           tr(STR_FILE_TRANSFER),
-                                        tr(STR_READING_STATS), tr(STR_POWER_STATS_TITLE), tr(STR_DICT_HISTORY),
-                                        tr(STR_SETTINGS_TITLE)};
-  std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Recent, Book, Book, Settings};
+  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
+                                        tr(STR_POWER_STATS_TITLE), tr(STR_DICT_HISTORY), tr(STR_SETTINGS_TITLE)};
+  std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Book, Book, Settings};
+  if (showReadingStatsInMenu()) {
+    menuItems.insert(menuItems.begin() + 3, tr(STR_READING_STATS));
+    menuIcons.insert(menuIcons.begin() + 3, Recent);
+  }
 
   if (hasLibrarySlot()) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));

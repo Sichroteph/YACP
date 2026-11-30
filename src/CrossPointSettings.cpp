@@ -19,6 +19,7 @@
 #include "SettingsList.h"
 #include "YacpFonts.h"
 #include "activities/reader/BookReaderSettings.h"
+#include "activities/reader/ReaderAction.h"
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/YacpLegacyLineHeight.h"
@@ -370,7 +371,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   longPressBackAction = readOrientationProfile("longPressBackAction", 22, 22);
   longPressMenuAction = readOrientationProfile("longPressMenuAction", 22, 23);
   longPwrBtn = readOrientationProfile("longPwrBtn", 23, 23);
-  readerShortPowerAction = readOrientationProfile("readerShortPowerAction", 23, 23);
+  readerShortPowerAction =
+      readOrientationProfile("readerShortPowerAction", 23, static_cast<uint8_t>(ReaderAction::Dictionary));
   frontButtonOrientationAware = readOrientationProfile("frontButtonOrientationAware", 3, 3);
   sideButtonOrientationAware = readOrientationProfile("sideButtonOrientationAware", 2, 2);
   const auto fading = doc["fadingFix"];

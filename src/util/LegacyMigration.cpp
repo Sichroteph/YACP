@@ -14,6 +14,7 @@
 #include "LegacyRecoveryStats.h"
 #include "LegacySettings.h"
 #include "LegacyTextPosition.h"
+#include "activities/reader/FinishedBooksIndex.h"
 
 namespace legacy {
 namespace {
@@ -653,7 +654,7 @@ struct Migration {
     }
     return true;
   }
-  bool credentials(const char* store) {
+  bool credentials(const char* store, const char* destination = nullptr) {
     const std::string source = std::string(sourceRoot) + "/" + store + ".json";
     JsonMemory docMemory;
     JsonDocument doc(&docMemory);
@@ -684,10 +685,9 @@ struct Migration {
         return false;
       }
       for (JsonObject row : doc[key].as<JsonArray>()) {
-        if (!credential(row, wifi)) {
-          review(source, "credential_key_or_format_requires_review");
-          return false;
-        }
+        // An unreadable device-bound Wi-Fi credential must not hide reading
+        // history. Preserve the original store without activating its data.
+        if (!credential(row, wifi)) return review(source, "credential_key_or_format_requires_review");
         if (opds) {
           const char* format = row["filenameFormat"] | "author_title";
           if (strcmp(format, "author_title") && strcmp(format, "title_author"))
@@ -696,15 +696,13 @@ struct Migration {
         }
       }
     } else {
-      if (!credential(doc.as<JsonObject>(), false)) {
-        review(source, "credential_key_or_format_requires_review");
-        return false;
-      }
+      if (!credential(doc.as<JsonObject>(), false))
+        return review(source, "credential_key_or_format_requires_review");
       if (!strlen(doc["serverUrl"] | "")) doc["serverUrl"] = "https://sync.koreader.rocks:443";
       doc["cfgVersion"] = 2;
       doc["sendMetadata"] = false;
     }
-    return io.writeJson(std::string(targetRoot) + "/" + store + ".json", doc);
+    return io.writeJson(std::string(destination ? destination : targetRoot) + "/" + store + ".json", doc);
   }
   bool nativeWifiCredentials() { return recoverCurrent(); }
   bool globals() {
@@ -1293,11 +1291,21 @@ struct Migration {
     bool preferencesDiffer = false;
   };
   bool selectFallbackSource(FallbackSource& source) {
-    if (!marker(std::string(ROOT) + "/intent") || Storage.exists((std::string(ROOT) + "/complete").c_str()) ||
-        Storage.exists((std::string(ORIGINAL) + "/settings.json").c_str()))
+    if (!marker(std::string(ROOT) + "/intent") || Storage.exists((std::string(ROOT) + "/complete").c_str()))
       return false;
     const auto variant = legacy181Variant(ORIGINAL);
     if (!variant) return false;
+    const std::string residual = std::string(ORIGINAL) + "/settings.json";
+    if (Storage.exists(residual.c_str())) {
+      // A displaced CrossPoint profile can coexist with a recognized YACP 1.8.1
+      // archive. Never use it as the active profile or accept a proven 2.0 store.
+      JsonMemory memory;
+      JsonDocument doc(&memory);
+      if (!io.readJson(residual, doc) || !doc.is<JsonObject>() ||
+          !doc["yacpMigrationSchema"].isNull() || (doc["yacpReaderFontInitialized"] | false) ||
+          !doc["clockDateHasBeenSynced"].isNull() || !doc["lineHeight"].isNull())
+        return false;
+    }
     constexpr const char* live = "/.crosspoint";
     if (!Storage.exists(live)) return true;
     if (legacy181Variant(live) != variant) return false;
@@ -1454,6 +1462,20 @@ struct Migration {
     }
     return io.append(target + "/daily_reading.bin", data.get(), 1469);
   }
+  bool recoverFinishedBooks(const std::string& target) {
+    const std::string filename = "/finished_books.bin";
+    if (Storage.exists((target + filename).c_str()) || Storage.exists((target + filename + ".bak").c_str()))
+      return true;
+    for (const char* suffix : {"", ".bak"}) {
+      const auto source = std::string(sourceRoot) + filename + suffix;
+      if (!Storage.exists(source.c_str())) continue;
+      bool newerFormat = false;
+      if (FinishedBooksIndex::readableAt(source.c_str(), newerFormat)) return io.copy(source, target + filename);
+      if (!review(source, "legacy_finished_books_requires_review")) return false;
+      if (newerFormat) break;
+    }
+    return true;
+  }
   bool recoverFallback() {
     const std::string pending = RECOVERY;
     const auto before = pending + "/before", prepared = pending + "/prepared";
@@ -1491,7 +1513,7 @@ struct Migration {
     targetRoot = converted.c_str();
     fallbackComparisonRoot = snapshotLiveComparison ? comparison.c_str() : source.comparison;
     retryingFallback = true;
-    // Invalid old networking/recents do not prevent reading-data recovery.
+    // Recover compatible preferences for per-book conversion. Active 2.0 settings are copied separately.
     if (!Storage.ensureDirectoryExists(targetRoot) || !settings()) return false;
     if (source.preferencesDiffer && !review(legacy + "/crossink-settings.json", "legacy_preferences_conflict_retained"))
       return false;
@@ -1519,6 +1541,8 @@ struct Migration {
           !io.copy(native + "/" + file, merged + "/" + file))
         return false;
     }
+    if (!recoverFinishedBooks(merged)) return false;
+    if (!Storage.exists((merged + "/wifi.json").c_str()) && !credentials("wifi", merged.c_str())) return false;
     if (!mergeRecoveredFiles(converted, merged, native)) return false;
     JsonMemory memory;
     JsonDocument report(&memory);

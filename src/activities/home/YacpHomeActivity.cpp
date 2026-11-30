@@ -29,6 +29,7 @@ namespace {
 // Use CrossPoint's list routing, scrolling and touch targets for the secondary
 // menu. Its bounded row and string storage is allocated only when requested.
 class YacpHomeMenu final : public UiListActivity {
+  static constexpr int READING_STATS_ROW = 5;
   RecentBook selectedBook;
   std::vector<fui::ListItem> rows;
   bool hasOpds = false;
@@ -86,6 +87,9 @@ class YacpHomeMenu final : public UiListActivity {
         });
       return;
     }
+    // The visible row index serves both button and touch input. Recover the
+    // original action when the Reading Stats row is hidden.
+    if (!SETTINGS.trackReadingStats && index >= READING_STATS_ROW) ++index;
     switch (index - 1) {
       case 0:
         activityManager.goToFileBrowser();
@@ -153,6 +157,7 @@ class YacpHomeMenu final : public UiListActivity {
                              StrId::STR_FILE_TRANSFER,     StrId::STR_SETTINGS_TITLE, StrId::STR_READING_STATS,
                              StrId::STR_POWER_STATS_TITLE, StrId::STR_DICT_HISTORY,   StrId::STR_OPDS_BROWSER};
     for (size_t i = 0; i < (hasOpds ? 9u : 8u); ++i) {
+      if (i == READING_STATS_ROW && !SETTINGS.trackReadingStats) continue;
       fui::ListItem item;
       item.label = I18N.get(actions[i]);
       item.actionValue = static_cast<int16_t>(rows.size());
@@ -196,8 +201,10 @@ Rect YacpHomeActivity::statsRect() const {
 Rect YacpHomeActivity::autonomyRect() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect stats = statsRect();
+  const Rect menu = menuRect();
+  if (!SETTINGS.trackReadingStats) return Rect{menu.x, stats.y, menu.width, stats.height};
   return Rect{stats.x + stats.width + metrics.verticalSpacing, stats.y,
-              menuRect().width - stats.width - metrics.verticalSpacing, stats.height};
+              menu.width - stats.width - metrics.verticalSpacing, stats.height};
 }
 
 Rect YacpHomeActivity::menuRect() const {
@@ -279,7 +286,7 @@ YacpHomeActivity::ReadingInfo YacpHomeActivity::loadReadingInfo(const size_t ind
   if (index >= books.size()) return info;
   info.progressPercent = loadBookProgress(books[index].path, true);
   // Read only the selected EPUB cache on entry/selection, never while painting.
-  if (FsHelpers::hasEpubExtension(books[index].path)) {
+  if (SETTINGS.trackReadingStats && FsHelpers::hasEpubExtension(books[index].path)) {
     const auto stats =
         BookReadingStats::load("/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(books[index].path)));
     info.totalReadingSeconds = stats.totalReadingSeconds;
@@ -306,7 +313,8 @@ void YacpHomeActivity::loop() {
     return;
   }
   const Rect stats = statsRect();
-  if (mappedInput.hasTouch() && mappedInput.wasTapInRect(stats.x, stats.y, stats.width, stats.height)) {
+  if (SETTINGS.trackReadingStats && mappedInput.hasTouch() &&
+      mappedInput.wasTapInRect(stats.x, stats.y, stats.width, stats.height)) {
     openStats();
     return;
   }
@@ -355,7 +363,9 @@ void YacpHomeActivity::render(RenderLock&&) {
     const int labelHeight = renderer.getLineHeight(SMALL_FONT_ID);
     const int valueHeight = renderer.getLineHeight(UI_10_FONT_ID);
     const int progressHeight = renderer.getLineHeight(UI_12_FONT_ID);
-    const int panelHeight = 2 * inset + progressHeight + gap + barHeight + gap + labelHeight + 4 + valueHeight;
+    const bool showReadingStats = SETTINGS.trackReadingStats != 0;
+    const int durationHeight = showReadingStats ? gap + labelHeight + 4 + valueHeight : 0;
+    const int panelHeight = 2 * inset + progressHeight + gap + barHeight + durationHeight;
     // Landscape keeps the identity and statistics beside each other. Touch
     // shortcuts retain their own rows outside this card on capable devices.
     const bool landscape = card.width > card.height && card.height < 420;
@@ -415,31 +425,35 @@ void YacpHomeActivity::render(RenderLock&&) {
     renderer.drawRoundedRect(contentX, barY, contentWidth, barHeight, 1, barHeight / 2, true);
     const int filledWidth = (contentWidth - 4) * progress / 100;
     if (filledWidth > 0) renderer.fillRect(contentX + 2, barY + 2, filledWidth, barHeight - 4, true);
-    const int statY = barY + barHeight + gap;
-    const int columnWidth = (contentWidth - gap) / 2;
-    const auto readingLabel = renderer.truncatedText(SMALL_FONT_ID, tr(STR_STATS_TIME_LBL), columnWidth);
-    const auto remainingLabel = renderer.truncatedText(SMALL_FONT_ID, tr(STR_TIME_LEFT), columnWidth);
-    renderer.drawText(SMALL_FONT_ID, contentX, statY, readingLabel.c_str());
-    renderer.drawText(SMALL_FONT_ID, contentX + contentWidth - columnWidth, statY, remainingLabel.c_str());
-    char readingTime[32] = "-";
-    char remainingTime[32] = "-";
-    if (readingInfo.totalReadingSeconds > 0)
-      BookReadingStats::formatDuration(readingInfo.totalReadingSeconds, readingTime, sizeof(readingTime));
-    if (readingInfo.estimatedTimeLeftSeconds > 0)
-      BookReadingStats::formatDuration(readingInfo.estimatedTimeLeftSeconds, remainingTime, sizeof(remainingTime));
-    const auto readingValue = renderer.truncatedText(UI_10_FONT_ID, readingTime, columnWidth, EpdFontFamily::BOLD);
-    const auto remainingValue = renderer.truncatedText(UI_10_FONT_ID, remainingTime, columnWidth, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, contentX, statY + labelHeight + 4, readingValue.c_str(), true,
-                      EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, contentX + contentWidth - columnWidth, statY + labelHeight + 4,
-                      remainingValue.c_str(), true, EpdFontFamily::BOLD);
+    if (showReadingStats) {
+      const int statY = barY + barHeight + gap;
+      const int columnWidth = (contentWidth - gap) / 2;
+      const auto readingLabel = renderer.truncatedText(SMALL_FONT_ID, tr(STR_STATS_TIME_LBL), columnWidth);
+      const auto remainingLabel = renderer.truncatedText(SMALL_FONT_ID, tr(STR_TIME_LEFT), columnWidth);
+      renderer.drawText(SMALL_FONT_ID, contentX, statY, readingLabel.c_str());
+      renderer.drawText(SMALL_FONT_ID, contentX + contentWidth - columnWidth, statY, remainingLabel.c_str());
+      char readingTime[32] = "-";
+      char remainingTime[32] = "-";
+      if (readingInfo.totalReadingSeconds > 0)
+        BookReadingStats::formatDuration(readingInfo.totalReadingSeconds, readingTime, sizeof(readingTime));
+      if (readingInfo.estimatedTimeLeftSeconds > 0)
+        BookReadingStats::formatDuration(readingInfo.estimatedTimeLeftSeconds, remainingTime, sizeof(remainingTime));
+      const auto readingValue = renderer.truncatedText(UI_10_FONT_ID, readingTime, columnWidth, EpdFontFamily::BOLD);
+      const auto remainingValue = renderer.truncatedText(UI_10_FONT_ID, remainingTime, columnWidth, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, contentX, statY + labelHeight + 4, readingValue.c_str(), true,
+                        EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, contentX + contentWidth - columnWidth, statY + labelHeight + 4,
+                        remainingValue.c_str(), true, EpdFontFamily::BOLD);
+    }
   }
   if (mappedInput.hasTouch()) {
-    const Rect stats = statsRect();
+    if (SETTINGS.trackReadingStats) {
+      const Rect stats = statsRect();
+      renderer.drawRoundedRect(stats.x, stats.y, stats.width, stats.height, 1, 12, true);
+      UITheme::drawCenteredWrappedText(renderer, stats, UI_12_FONT_ID, tr(STR_READING_STATS), 1);
+    }
     const Rect autonomy = autonomyRect();
-    renderer.drawRoundedRect(stats.x, stats.y, stats.width, stats.height, 1, 12, true);
     renderer.drawRoundedRect(autonomy.x, autonomy.y, autonomy.width, autonomy.height, 1, 12, true);
-    UITheme::drawCenteredWrappedText(renderer, stats, UI_12_FONT_ID, tr(STR_READING_STATS), 1);
     UITheme::drawCenteredWrappedText(renderer, autonomy, UI_12_FONT_ID, tr(STR_POWER_STATS_TITLE), 1);
     const Rect menu = menuRect();
     renderer.drawRoundedRect(menu.x, menu.y, menu.width, menu.height, 1, 12, true);

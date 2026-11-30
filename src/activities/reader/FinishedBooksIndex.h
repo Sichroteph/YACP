@@ -20,6 +20,7 @@ class FinishedBooksIndex {
   static constexpr size_t MAX_ENTRIES = 32;
 
   static std::vector<FinishedBookEntry> load();
+  static bool readableAt(const char* path, bool& newerFormat);
   static bool record(const std::string& path, const std::string& title, const std::string& author,
                      const BookReadingStats& stats);
   static bool recordCanonical(const std::string& bookPath, const std::string& legacyCachePath,

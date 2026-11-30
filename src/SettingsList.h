@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <BoardConfig.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>
@@ -322,7 +324,8 @@ inline SettingInfo readerCommandSetting(StrId label, uint8_t CrossPointSettings:
                                      StrId::STR_JOIN_NETWORK,
                                      StrId::STR_CREATE_HOTSPOT,
                                      StrId::STR_REFRESH_ACTION_BW_REINFORCEMENT,
-                                     StrId::STR_SAVE_CLIPPING};
+                                     StrId::STR_SAVE_CLIPPING,
+                                     StrId::STR_DICTIONARY};
   static constexpr StrId MENU_LABELS[] = {StrId::STR_DEFAULT_VALUE,
                                           StrId::STR_IGNORE,
                                           StrId::STR_SLEEP,
@@ -349,22 +352,22 @@ inline SettingInfo readerCommandSetting(StrId label, uint8_t CrossPointSettings:
                                           StrId::STR_DICTIONARY};
   static constexpr uint8_t MENU_IDS[] = {22, 0, 1, 6, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 20, 23};
   static constexpr uint8_t POWER_IDS[] = {23, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10,
-                                          11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 21};
+                                          11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 21,
+                                          static_cast<uint8_t>(ReaderAction::Dictionary)};
   static_assert(std::size(MENU_IDS) == std::size(MENU_LABELS));
   static_assert(std::size(POWER_IDS) == std::size(LABELS));
-  const auto menuCount = std::size(MENU_IDS) - (label == StrId::STR_EPUB_HOLD_BACK ? 1 : 0);
-  auto setting = SettingInfo::StaticEnum(
-      label, nullptr, menuValues ? std::span<const StrId>(MENU_LABELS, menuCount) : std::span<const StrId>(LABELS), key,
-      StrId::STR_CAT_CONTROLS);
-  setting.valueGetter = [field, menuValues, menuCount]() -> uint8_t {
-    const auto* ids = menuValues ? MENU_IDS : POWER_IDS;
-    for (uint8_t i = 0; i < (menuValues ? menuCount : std::size(POWER_IDS)); ++i)
+  const auto count = menuValues ? std::size(MENU_IDS) - (label == StrId::STR_EPUB_HOLD_BACK ? 1 : 0)
+                                : std::size(POWER_IDS) - (field != &CrossPointSettings::readerShortPowerAction ? 1 : 0);
+  const auto* ids = menuValues ? MENU_IDS : POWER_IDS;
+  auto setting = SettingInfo::StaticEnum(label, nullptr, std::span<const StrId>(menuValues ? MENU_LABELS : LABELS, count),
+                                         key, StrId::STR_CAT_CONTROLS);
+  setting.valueGetter = [field, ids, count]() -> uint8_t {
+    for (uint8_t i = 0; i < count; ++i)
       if (ids[i] == SETTINGS.*field) return i;
     return 0;
   };
-  setting.valueSetter = [field, menuValues, menuCount](uint8_t value) {
-    if (value < (menuValues ? menuCount : std::size(POWER_IDS)))
-      SETTINGS.*field = (menuValues ? MENU_IDS : POWER_IDS)[value];
+  setting.valueSetter = [field, ids, count](uint8_t value) {
+    if (value < count) SETTINGS.*field = ids[value];
   };
   return setting;
 }
@@ -421,7 +424,7 @@ using SettingVisitor = void (*)(void* context, SettingInfo& info);
 // Visits synchronously in list order. Borrowed references are valid only during
 // the callback; move from the descriptor to retain ownership. Its board conditions
 // must be fixed before settings load, or load and save would see different keys.
-void forEachBaseSetting(SettingVisitor visit, void* context);
+void forEachBaseSetting(SettingVisitor visit, void* context, std::optional<StrId> category = std::nullopt);
 
 template <typename Fn>
 void forEachBaseSetting(Fn& fn) {
@@ -429,12 +432,13 @@ void forEachBaseSetting(Fn& fn) {
 }
 
 // Collects the same descriptors into an owning list for UI and web callers.
-std::vector<SettingInfo> getBaseSettingsList(size_t extraCapacity = 0);
+std::vector<SettingInfo> getBaseSettingsList(size_t extraCapacity = 0, std::optional<StrId> category = std::nullopt);
 
 // UI callers own the list for runtime filtering and font/dictionary options.
 inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* registry = nullptr,
-                                                const std::vector<DictionaryEntry>* dictionaries = nullptr) {
-  auto v = getBaseSettingsList(dictionaries ? 1 : 0);
+                                                const std::vector<DictionaryEntry>* dictionaries = nullptr,
+                                                std::optional<StrId> category = std::nullopt) {
+  auto v = getBaseSettingsList(dictionaries ? 1 : 0, category);
   // Frontlit and lightless variants of a board share one binary (EEGO A4);
   // presence is the I2C probe result from Frontlight.begin(). UI-only: the probe
   // has not run at load time, so the base list must keep the persisted key.

@@ -1131,6 +1131,8 @@ void setup() {
   }
 #endif
 
+  bleturner::begin(pageturner::host, SETTINGS.ble);
+
   // Brightness and warmth are always restored. A normal wake starts with the
   // light off unless Restore Light on Wake is enabled; silent maintenance
   // reboots replay the live state captured at restart, so they neither go dark

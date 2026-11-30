@@ -23,7 +23,7 @@ constexpr char MAGIC[] = {'C', 'P', 'F', 'B'};
 bool blockSave = false;
 bool recoveredBackup = false;
 bool futureFormat = false;
-bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries);
+bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries, bool& newerFormat = futureFormat);
 
 size_t boundedUtf8Size(const std::string& text, size_t limit) {
   if (text.size() <= limit) return text.size();
@@ -135,7 +135,7 @@ bool writeIndex(const std::vector<FinishedBookEntry>& entries) {
   return true;
 }
 
-bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries) {
+bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries, bool& newerFormat) {
   HalFile file;
   if (!Storage.openFileForRead("FBI", path, file)) {
     return false;
@@ -150,7 +150,7 @@ bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries) {
             statsio::readPod(file, reserved) && std::memcmp(magic, MAGIC, sizeof(MAGIC)) == 0 &&
             (version == INDEX_VERSION || version == START_DATE_INDEX_VERSION || version == LEGACY_INDEX_VERSION) &&
             count <= FinishedBooksIndex::MAX_ENTRIES;
-  if (std::memcmp(magic, MAGIC, sizeof(MAGIC)) == 0 && version > INDEX_VERSION) futureFormat = true;
+  if (std::memcmp(magic, MAGIC, sizeof(MAGIC)) == 0 && version > INDEX_VERSION) newerFormat = true;
 
   if (ok) {
     // Bounded activity-lifetime allocation: at most 32 entries, loaded only on
@@ -195,6 +195,12 @@ bool loadPath(const char* path, std::vector<FinishedBookEntry>& entries) {
   return ok;
 }
 }  // namespace
+
+bool FinishedBooksIndex::readableAt(const char* path, bool& newerFormat) {
+  std::vector<FinishedBookEntry> entries;
+  newerFormat = false;
+  return loadPath(path, entries, newerFormat);
+}
 
 std::vector<FinishedBookEntry> FinishedBooksIndex::load() {
   blockSave = false;

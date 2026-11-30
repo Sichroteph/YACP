@@ -30,11 +30,15 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "RecentBooksStore.h"
+#include "activities/reader/BookReadingStats.h"
+#include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/YacpLogo120.generated.h"
 #include "util/BookGallery.h"
+#include "util/BookProgress.h"
 #include "util/SleepImageCache.h"
 
 namespace {
@@ -780,6 +784,8 @@ void SleepActivity::onEnter() {
   if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
   switch (SETTINGS.sleepScreen) {
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD_SLEEP):
+      return renderDashboardSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
       return renderBlankSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM):
@@ -1132,6 +1138,109 @@ void SleepActivity::renderTransparentCustomSleepScreen() const {
     if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover);
   }
   renderDefaultSleepScreen();
+}
+
+void SleepActivity::renderDashboardSleepScreen() const {
+  const auto& path = APP_STATE.openEpubPath;
+  if (path.empty()) return renderDefaultSleepScreen();
+
+  constexpr int coverHeight = 160;
+  std::string title;
+  std::string chapter;
+  std::string coverPath;
+  std::string cachePath;
+  int progress = -1;
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    // The metadata object lives only while resolving the book and its cached cover.
+    auto epub = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
+    if (!epub || !epub->load(false, true)) return renderDefaultSleepScreen();
+    title = epub->getTitle();
+    chapter = epub->getAuthor();
+    cachePath = epub->getCachePath();
+    int spine = -1;
+    progress = loadBookProgress(*epub, true, &spine);
+    const int toc = spine >= 0 ? epub->getTocIndexForSpineIndex(spine) : -1;
+    if (toc >= 0) chapter = epub->getTocItem(toc).title;
+    coverPath = epub->getThumbBmpPath(coverHeight);
+    if (!Storage.exists(coverPath.c_str())) {
+      releaseSdFontCachesForDecode(renderer);
+      if (!epub->generateThumbBmp(coverHeight)) coverPath.clear();
+    }
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
+    if (!xtc || !xtc->load()) return renderDefaultSleepScreen();
+    const auto& books = RECENT_BOOKS.getBooks();
+    const auto book =
+        std::find_if(books.begin(), books.end(), [&path](const RecentBook& item) { return item.path == path; });
+    if (book != books.end()) {
+      title = book->title;
+      chapter = book->author;
+    }
+    cachePath = xtc->getCachePath();
+    progress = loadBookProgress(*xtc);
+    coverPath = xtc->getThumbBmpPath(coverHeight);
+    if (!Storage.exists(coverPath.c_str()) && !xtc->generateThumbBmp(coverHeight)) coverPath.clear();
+  } else {
+    return renderDefaultSleepScreen();
+  }
+  if (title.empty()) title = path.substr(path.find_last_of('/') + 1);
+
+  renderer.clearScreen();
+  constexpr int margin = 24;
+  const int width = renderer.getScreenWidth();
+  const int contentY = (renderer.getScreenHeight() - 316) / 2;
+  const int coverWidth = width / 3 - margin;
+  bool coverDrawn = false;
+  if (!coverPath.empty()) {
+    HalFile file;
+    if (Storage.openFileForRead("SLP", coverPath, file)) {
+      Bitmap bitmap(file);
+      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+        coverDrawn = renderer.drawBitmap(bitmap, margin, contentY, coverWidth, coverHeight);
+        if (!coverDrawn) renderer.clearScreen();
+      }
+    }
+  }
+
+  const int x = coverDrawn ? width / 3 + 8 : margin;
+  const int textWidth = width - x - margin;
+  const auto draw = [&](int font, int y, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+    renderer.drawText(font, x, y, renderer.truncatedText(font, text, textWidth, style).c_str(), true, style);
+  };
+  draw(UI_12_FONT_ID, contentY, title.c_str(), EpdFontFamily::BOLD);
+  draw(UI_10_FONT_ID, contentY + 32, chapter.c_str());
+  char value[32];
+  if (progress >= 0) {
+    snprintf(value, sizeof(value), "%d%%", progress);
+    draw(UI_10_FONT_ID, contentY + 66, value);
+    GUI.drawProgressBar(renderer, Rect(x, contentY + 89, textWidth, 7), progress, 100, false);
+  }
+  if (SETTINGS.trackReadingStats != 0) {
+    const auto stats = BookReadingStats::load(cachePath);
+    draw(UI_10_FONT_ID, contentY + 107, tr(STR_STATS_TIME_LBL));
+    BookReadingStats::formatDuration(stats.totalReadingSeconds, value, sizeof(value));
+    draw(UI_12_FONT_ID, contentY + 128, value);
+    if (!stats.isCompleted && stats.estimatedTimeLeftSeconds > 0) {
+      draw(UI_10_FONT_ID, contentY + 165, tr(STR_TIME_LEFT));
+      BookReadingStats::formatDuration(stats.estimatedTimeLeftSeconds, value, sizeof(value));
+      draw(UI_12_FONT_ID, contentY + 186, value);
+    }
+
+    const auto totals = GlobalReadingStats::load();
+    renderer.drawLine(margin, contentY + 224, width - margin, contentY + 224);
+    renderer.drawText(UI_10_FONT_ID, margin, contentY + 240,
+                      renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_TOTAL_READING_TIME_LBL), width / 2 - margin - 8).c_str());
+    BookReadingStats::formatDuration(totals.totalReadingSeconds, value, sizeof(value));
+    renderer.drawText(UI_12_FONT_ID, margin, contentY + 263, value, true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, width / 2, contentY + 240,
+                      renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_COMPLETED_LBL), width / 2 - margin).c_str());
+    snprintf(value, sizeof(value), "%lu", static_cast<unsigned long>(totals.completedBooks));
+    renderer.drawText(UI_12_FONT_ID, width / 2, contentY + 263, value, true, EpdFontFamily::BOLD);
+  }
+
+  if (SETTINGS.sleepScreenCoverFilter == CrossPointSettings::INVERTED_BLACK_AND_WHITE) renderer.invertScreen();
+  wake_refresh_trace::event("sleep.image.dashboard");
+  renderer.displayBuffer(kSleepClean);
 }
 
 void SleepActivity::renderCoverSleepScreen() const {

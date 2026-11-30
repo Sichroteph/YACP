@@ -35,10 +35,14 @@
 #include <esp_efuse_table.h>
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/hash.h>
+#ifndef SIMULATOR
+#include <lwip/sockets.h>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <string_view>
 
 #include "ClippingStore.h"
@@ -82,6 +86,19 @@ class CrossPointHttpServer final : public WebServer {
  public:
   explicit CrossPointHttpServer(uint16_t port) : WebServer(port) {}
 
+#ifndef SIMULATOR
+  String settingsResponseHeader(bool& chunked) {
+    String header;
+    setContentLength(CONTENT_LENGTH_UNKNOWN);
+    _prepareHeader(header, 200, "application/json", 0);
+    chunked = _chunked;
+    // This response writes its own framing with the same deadline. Never let
+    // WebServer's finalizer append an unbounded terminator after an abort.
+    _chunked = false;
+    return header;
+  }
+#endif
+
   void releaseRequestArguments() {
     if (_currentArgs) {
       delete[] _currentArgs;
@@ -97,12 +114,117 @@ class CrossPointHttpServer final : public WebServer {
   }
 };
 
+class SettingsResponse {
+ public:
+  explicit SettingsResponse(CrossPointHttpServer& server) : server(server) {}
+
+  ~SettingsResponse() {
+#ifndef SIMULATOR
+    if (!complete) server.client().stop();
+#endif
+  }
+
+  bool expired() const { return static_cast<uint32_t>(millis() - started) >= 3000; }
+
+  bool begin() {
+    if (expired()) return false;
+#ifdef SIMULATOR
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    return true;
+#else
+    const auto header = server.settingsResponseHeader(chunked);
+    return header.length() && writeAll(header.c_str(), header.length());
+#endif
+  }
+
+  bool body(const char* data, size_t size) {
+    if (expired()) return false;
+    if (size == 0) return true;
+#ifdef SIMULATOR
+    server.sendContent(data, size);
+    return true;
+#else
+    if (!chunked) return writeAll(data, size);
+    char prefix[2 * sizeof(size_t) + 3];
+    const int length = snprintf(prefix, sizeof(prefix), "%zx\r\n", size);
+    return length > 0 && static_cast<size_t>(length) < sizeof(prefix) &&
+           writeAll(prefix, length) && writeAll(data, size) && writeAll("\r\n", 2);
+#endif
+  }
+
+  bool finish() {
+    if (expired()) return false;
+#ifdef SIMULATOR
+    server.sendContent("");
+    return true;
+#else
+    complete = !chunked || writeAll("0\r\n\r\n", 5);
+    return complete;
+#endif
+  }
+
+ private:
+  CrossPointHttpServer& server;
+  const uint32_t started = millis();
+
+#ifndef SIMULATOR
+  bool chunked = false;
+  bool complete = false;
+
+  bool writeAll(const char* data, size_t remaining) {
+    const int socket = server.client().fd();
+    if (socket < 0) return false;
+    while (remaining) {
+      if (expired()) return false;
+      const auto written = ::send(socket, data, remaining, MSG_DONTWAIT);
+      if (written > 0) {
+        data += written;
+        remaining -= written;
+      } else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        delay(1);
+      } else if (written == 0 || errno != EINTR) {
+        return false;
+      }
+    }
+    return !expired();
+  }
+#endif
+};
+
 void releaseRequestArguments(WebServer* server) {
   static_cast<CrossPointHttpServer*>(server)->releaseRequestArguments();
 }
 
 constexpr uint16_t UDP_PORTS[] = {54982, 48123, 39001, 44044, 59678};
 constexpr uint16_t LOCAL_UDP_PORT = 8134;
+
+struct WebSettingsCategory {
+  const char* key;
+  StrId category;
+};
+
+constexpr WebSettingsCategory WEB_SETTINGS_CATEGORIES[] = {
+    {"display", StrId::STR_CAT_DISPLAY},          {"reader", StrId::STR_CAT_READER},
+    {"controls", StrId::STR_CAT_CONTROLS},        {"system", StrId::STR_CAT_SYSTEM},
+    {"other", StrId::STR_NONE_OPT},               {"kosync", StrId::STR_KOREADER_SYNC},
+    {"status-bar", StrId::STR_CUSTOMISE_STATUS_BAR},
+};
+
+void sendSettingsCategories(WebServer& server) {
+  JsonDocument doc;
+  const auto categories = doc.to<JsonArray>();
+  for (const auto& entry : WEB_SETTINGS_CATEGORIES) {
+    const auto category = categories.add<JsonObject>();
+    category["id"] = entry.key;
+    category["label"] = I18N.get(entry.category);
+  }
+  String json;
+  serializeJson(doc, json);
+  SettingsResponse response(static_cast<CrossPointHttpServer&>(server));
+  if (!response.begin() || !response.body(json.c_str(), json.length())) return;
+  response.finish();
+}
 
 // Static pointer for WebSocket callback (WebSocketsServer requires C-style callback)
 CrossPointWebServer* wsInstance = nullptr;
@@ -273,6 +395,7 @@ void CrossPointWebServer::begin() {
   // Settings endpoints
   server->on("/settings", HTTP_GET, [this] { handleSettingsPage(); });
   server->on("/api/settings", HTTP_GET, [this] { handleGetSettings(); });
+  server->on("/api/settings/categories", HTTP_GET, [this] { sendSettingsCategories(*server); });
   server->on("/api/settings", HTTP_POST, [this] { handlePostSettings(); });
 
   // Font management endpoints
@@ -1595,13 +1718,52 @@ void CrossPointWebServer::handleSettingsPage() const {
 void CrossPointWebServer::handleGetSettings() const {
   // Pass the SD font registry so the fontFamily setting's enumStringValues
   // includes both the built-in and SD-resident families.
-  std::vector<DictionaryEntry> dictionaries;
-  DictionaryRegistry::discover(dictionaries);
-  const auto& settings = getSettingsList(&sdFontSystem.registry(), &dictionaries);
+  std::optional<StrId> category;
+  if (server->hasArg("category")) {
+    const auto key = server->arg("category");
+    for (const auto& entry : WEB_SETTINGS_CATEGORIES) {
+      if (key == entry.key) {
+        category = entry.category;
+        break;
+      }
+    }
+    if (!category) {
+      server->send(400, "text/plain", "Unknown settings category");
+      return;
+    }
+  }
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
-  server->sendContent("[");
+  SettingsResponse response(*static_cast<CrossPointHttpServer*>(server.get()));
+  const bool reader = !category || *category == StrId::STR_CAT_READER;
+  std::vector<DictionaryEntry> dictionaries;
+  if (reader) DictionaryRegistry::discover(dictionaries);
+  const auto settings = getSettingsList(reader ? &sdFontSystem.registry() : nullptr,
+                                        reader ? &dictionaries : nullptr, category);
+
+  if (!response.begin()) return;
+
+  // Combine small rows and delimiters to avoid a separate chunked write for each one.
+  char batch[1024];
+  size_t buffered = 0;
+  const auto sendChunk = [&](const char* data, size_t length) {
+    if (!response.body(data, length)) return false;
+    yield();
+    resetTaskWatchdogIfSubscribed();
+    return true;
+  };
+  const auto flush = [&] {
+    if (buffered && !sendChunk(batch, buffered)) return false;
+    buffered = 0;
+    return true;
+  };
+  const auto append = [&](const char* data, size_t length) {
+    if (length > sizeof(batch) - buffered && !flush()) return false;
+    if (length > sizeof(batch)) return sendChunk(data, length);
+    memcpy(batch + buffered, data, length);
+    buffered += length;
+    return true;
+  };
+  if (!append("[", 1)) return;
 
   char output[512];
   constexpr size_t outputSize = sizeof(output);
@@ -1609,6 +1771,7 @@ void CrossPointWebServer::handleGetSettings() const {
   JsonDocument doc;
 
   for (const auto& s : settings) {
+    if (response.expired()) return;
     if (!s.key || s.webHidden) continue;
 
     doc.clear();
@@ -1708,18 +1871,12 @@ void CrossPointWebServer::handleGetSettings() const {
       json = large.get();
     }
 
-    if (seenFirst) {
-      server->sendContent(",");
-    } else {
-      seenFirst = true;
-    }
-    server->sendContent(json, len);
-    yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
+    if (seenFirst && !append(",", 1)) return;
+    seenFirst = true;
+    if (!append(json, len)) return;
   }
 
-  server->sendContent("]");
-  server->sendContent("");
+  if (!append("]", 1) || !flush() || !response.finish()) return;
   LOG_DBG("WEB", "Served settings API");
 }
 

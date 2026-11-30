@@ -35,6 +35,7 @@ class SleepActivity final : public Activity {
   void renderCustomSleepScreen() const;
   bool renderBookGallerySleepScreen() const;
   void renderCoverSleepScreen() const;
+  void renderDashboardSleepScreen() const;
   bool renderBitmapSleepPath(const char* path) const;
   void renderBitmapSleepScreen(const Bitmap& bitmap, bool preserveBackground = false,
                                SleepImageCache* cache = nullptr, HalFile* source = nullptr,
