@@ -1,9 +1,13 @@
 #include "RecentBooksStore.h"
 
+#include <Epub.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
 #include <algorithm>
+
+#include "ClippingStore.h"
+#include "util/BookPathMove.h"
 
 void RecentBooksStore::toJson(JsonDocument& doc) const {
   JsonArray arr = doc["books"].to<JsonArray>();
@@ -122,7 +126,24 @@ bool RecentBooksStore::updatePath(const std::string& oldPath, const std::string&
 bool RecentBooksStore::isMissing(const RecentBook& book) { return !Storage.exists(book.path.c_str()); }
 
 bool RecentBooksStore::pruneMissing() {
+  bool repaired = false;
+  for (auto& book : recentBooks) {
+    if (!isMissing(book) || book.title.empty() || book.author.empty()) continue;
+    const auto target = BookPathMove::legacyReadDestination(book.path);
+    if (target.empty()) continue;
+    const bool ambiguous = std::any_of(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& other) {
+      return &other != &book && (other.path == target || BookPathMove::matchesLegacyReadMove(other.path, target));
+    });
+    if (ambiguous || ClippingStore::legacyReadSource(target, book.title, book.author) != book.path) continue;
+    Epub epub(target, "/.crosspoint");
+    std::string title, author;
+    if (!epub.loadMetadata(title, author) || title != book.title || author != book.author) continue;
+    book.path = target;
+    book.coverBmpPath.clear();  // Regenerated from the verified destination EPUB.
+    repaired = true;
+  }
+
   const size_t before = recentBooks.size();
   recentBooks.erase(std::remove_if(recentBooks.begin(), recentBooks.end(), &isMissing), recentBooks.end());
-  return recentBooks.size() != before;
+  return repaired || recentBooks.size() != before;
 }

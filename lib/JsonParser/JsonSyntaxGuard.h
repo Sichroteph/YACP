@@ -7,6 +7,7 @@
 // complete document use this guard before accepting its extracted values.
 class JsonSyntaxGuard {
  public:
+  explicit JsonSyntaxGuard(bool limitTokenSize = true) : limitTokenSize(limitTokenSize) {}
   void feed(const char* text, size_t length) {
     for (size_t i = 0; i < length && !error; ++i) consume(text[i]);
   }
@@ -19,6 +20,7 @@ class JsonSyntaxGuard {
   Expect stack[32]{};
   uint8_t depth = 0, unicodeLeft = 0, numberState = 0, literalPos = 0;
   uint16_t tokenBytes = 0;
+  bool limitTokenSize;
   const char* literal = nullptr;
   bool error = false, rootDone = false, key = false;
   static bool white(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
@@ -30,7 +32,7 @@ class JsonSyntaxGuard {
   }
   void consume(char c) {
     // Do not let a silently skipped oversized SAX token leave a previous value in effect.
-    if (lex != Idle && ++tokenBytes >= 512) { error = true; return; }
+    if (limitTokenSize && lex != Idle && ++tokenBytes >= 512) { error = true; return; }
     if (lex == Unicode) {
       if (!digit(c) && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F')) error = true;
       if (!--unicodeLeft) lex = String;

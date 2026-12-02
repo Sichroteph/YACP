@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class OtaUpdater {
+  static const char* firmwareVariant();
   bool updateAvailable = false;
   std::string latestVersion;
   std::string otaUrl;
@@ -13,6 +14,8 @@ class OtaUpdater {
   size_t totalSize = 0;
 
  public:
+  enum class Channel { Stable, Beta };
+
   using ProgressCallback = void (*)(void* ctx);
 
   enum OtaUpdaterError {
@@ -35,6 +38,6 @@ class OtaUpdater {
   OtaUpdater() = default;
   bool isUpdateNewer() const;
   const std::string& getLatestVersion() const;
-  OtaUpdaterError checkForUpdate();
+  OtaUpdaterError checkForUpdate(Channel channel = Channel::Stable);
   OtaUpdaterError installUpdate(ProgressCallback onProgress = nullptr, void* ctx = nullptr);
 };

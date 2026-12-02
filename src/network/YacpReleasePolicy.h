@@ -40,6 +40,9 @@ inline bool parseVersion(const char* p, Version& result, bool embedded = false) 
     parsed.development = true;
     if (!number(p, parsed.build)) return false;
   }
+#ifdef SIMULATOR
+  if (embedded && std::strcmp(p, "-simulator") == 0) p += sizeof("-simulator") - 1;
+#endif
   if (*p && (!embedded || (std::strcmp(p, "-tiny") && std::strcmp(p, "-xlarge") &&
                            std::strcmp(p, "-x4pro-tiny") && std::strcmp(p, "-x4pro-xlarge") &&
                            std::strcmp(p, "-x4c-tiny") && std::strcmp(p, "-x4c-xlarge")))) return false;
@@ -65,18 +68,26 @@ inline bool assetName(char* out, size_t capacity, const char* tag, const char* v
   return size > 0 && static_cast<size_t>(size) < capacity;
 }
 
-inline bool matchesVariant(const char* name, const char* variant) {
+inline bool assetVersion(const char* name, const char* variant, char (&version)[32]) {
   if (std::strncmp(name, "YACP-", 5)) return false;
-  const size_t size = std::strlen(name), suffix = std::strlen(variant) + 5;
+  const char* selected = variant;
+  if (!std::strcmp(variant, "tiny") && std::strstr(name, "-X3-X4-Original.bin")) selected = "X3-X4-Original";
+  if (!std::strcmp(variant, "x4pro") && std::strstr(name, "-X4-Pro.bin")) selected = "X4-Pro";
+  if (!std::strcmp(variant, "x4c") && std::strstr(name, "-X4-Classic.bin")) selected = "X4-Classic";
+  const size_t size = std::strlen(name), suffix = std::strlen(selected) + 5;
   if (size <= 5 + suffix || size - suffix - 5 >= 32) return false;
   const char* end = name + size - suffix;
-  if (*end != '-' || std::strncmp(end + 1, variant, std::strlen(variant)) ||
+  if (*end != '-' || std::strncmp(end + 1, selected, std::strlen(selected)) ||
       std::strcmp(name + size - 4, ".bin")) return false;
-  char version[32];
   std::memcpy(version, name + 5, size - suffix - 5);
   version[size - suffix - 5] = 0;
   Version parsed;
-  return parseVersion(version, parsed);
+  return version[0] != 'v' && parseVersion(version, parsed);
+}
+
+inline bool matchesVariant(const char* name, const char* variant) {
+  char version[32];
+  return assetVersion(name, variant, version);
 }
 
 inline bool digest(const char* text, uint8_t (&out)[32]) {

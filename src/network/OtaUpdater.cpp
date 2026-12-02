@@ -1,10 +1,8 @@
 #include "OtaUpdater.h"
 
 #include "HttpDownloader.h"
-#include <BoardConfig.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <ReleaseJsonParser.h>
 #include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/sha256.h>
@@ -13,45 +11,13 @@
 #include <cstring>
 
 #include "FirmwareFlasher.h"
-#include "YacpReleasePolicy.h"
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/Sichroteph/YACP/releases/latest";
 constexpr char stagePath[] = "/.crosspoint/yacp-ota-update.bin";
-constexpr char assetPrefix[] = "https://github.com/Sichroteph/YACP/releases/download/";
-
-const char* variant() {
-#if FREEINK_DEVICE_X4PRO
-#ifdef YACP_XLARGE
-  return "x4pro-xlarge";
-#else
-  return "x4pro";
-#endif
-#elif FREEINK_DEVICE_X4CLASSIC
-#ifdef YACP_XLARGE
-  return "x4c-xlarge";
-#else
-  return "x4c";
-#endif
-#elif FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4
-#ifdef YACP_XLARGE
-  return "xlarge";
-#else
-  return "tiny";
-#endif
-#else
-  return nullptr;
-#endif
-}
-
-bool matchesAsset(const char* name) {
-  const char* selected = variant();
-  return selected && yacp_release::matchesVariant(name, selected);
-}
 
 // After downloading, release the TLS session before allocating this buffer.
 // Maintenance only: one fallible 1 KiB allocation instead of a large stack frame.
-OtaUpdater::OtaUpdaterError verifyStaged(size_t expectedSize, const uint8_t (&expected)[32], const char* tag) {
+OtaUpdater::OtaUpdaterError verifyStaged(size_t expectedSize, const uint8_t (&expected)[32], const char* version, const char* suffix) {
   auto buffer = makeUniqueNoThrow<uint8_t[]>(1024);
   if (!buffer) {
     LOG_ERR("OTA", "No memory for SD verification");
@@ -90,11 +56,9 @@ OtaUpdater::OtaUpdaterError verifyStaged(size_t expectedSize, const uint8_t (&ex
   // ESP image header + first segment header precede the application descriptor.
   // Require the embedded YACP version/variant as well as the downloaded filename.
   char embedded[32] = {}, wanted[48] = {};
-  const char* suffix = variant();
   if (!std::strcmp(suffix, "x4pro")) suffix = "x4pro-tiny";
   if (!std::strcmp(suffix, "x4c")) suffix = "x4c-tiny";
-  if (*tag == 'v') ++tag;
-  const int length = std::snprintf(wanted, sizeof(wanted), "%s-%s", tag, suffix);
+  const int length = std::snprintf(wanted, sizeof(wanted), "%s-%s", version, suffix);
   if (length <= 0 || length >= static_cast<int>(sizeof(embedded)) ||
       !file.seek(24 + 8 + offsetof(esp_app_desc_t, version)) ||
       file.read(embedded, sizeof(embedded)) != sizeof(embedded) ||
@@ -105,59 +69,6 @@ OtaUpdater::OtaUpdaterError verifyStaged(size_t expectedSize, const uint8_t (&ex
   return OtaUpdater::OK;
 }
 }  // namespace
-
-OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
-  updateAvailable = false;
-  latestVersion.clear();
-  otaUrl.clear();
-  otaSize = totalSize = processedSize = 0;
-  std::memset(expectedSha256, 0, sizeof(expectedSha256));
-  if (!variant()) return NO_UPDATE;
-  LOG_DBG("OTA", "Checking YACP update (current: %s)", CROSSPOINT_VERSION);
-
-  // The fixed parser exceeds 2 KiB, so do not put it on the activity stack.
-  // Stream the response and free this one fallible allocation before downloading.
-  auto parser = makeUniqueNoThrow<ReleaseJsonParser>();
-  if (!parser) {
-    LOG_ERR("OTA", "No memory for release parser");
-    return OOM_ERROR;
-  }
-  parser->setFirmwareAssetMatcher(matchesAsset);
-  if (!HttpDownloader::fetchVerifiedMetadata(latestReleaseUrl, [&](const uint8_t* data, size_t size) {
-        parser->feed(reinterpret_cast<const char*>(data), size);
-        return true;
-      })) {
-    LOG_ERR("OTA", "Verified release check failed");
-    return HTTP_ERROR;
-  }
-  yacp_release::Version version;
-  if (!parser->complete() || !parser->foundTag() || !yacp_release::parseVersion(parser->getTagName(), version)) {
-    LOG_ERR("OTA", "Invalid or incomplete YACP release metadata");
-    return JSON_PARSE_ERROR;
-  }
-  if (!parser->foundFirmware()) return NO_UPDATE;
-  char expectedName[64];
-  if (!yacp_release::assetName(expectedName, sizeof(expectedName), parser->getTagName(), variant()) ||
-      std::strcmp(expectedName, parser->getSelectedAssetName()) ||
-      !yacp_release::digest(parser->getFirmwareDigest(), expectedSha256) ||
-      parser->getFirmwareSize() < 64 * 1024 || parser->getFirmwareSize() > 16 * 1024 * 1024 ||
-      std::strncmp(parser->getFirmwareUrl(), assetPrefix, sizeof(assetPrefix) - 1)) {
-    LOG_ERR("OTA", "Missing or inconsistent YACP asset metadata");
-    return JSON_PARSE_ERROR;
-  }
-  latestVersion = parser->getTagName();
-  otaUrl = parser->getFirmwareUrl();
-  otaSize = parser->getFirmwareSize();
-  totalSize = otaSize * 2;
-  updateAvailable = true;
-  return OK;
-}
-
-bool OtaUpdater::isUpdateNewer() const {
-  return updateAvailable && yacp_release::newer(latestVersion.c_str(), CROSSPOINT_VERSION);
-}
-
-const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
 
 OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgress, void* ctx) {
   if (!isUpdateNewer()) return UPDATE_OLDER_ERROR;
@@ -184,7 +95,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     LOG_ERR("OTA", "YACP download failed: %d", download);
     return download == HttpDownloader::FILE_ERROR ? INTERNAL_UPDATE_ERROR : HTTP_ERROR;
   }
-  const auto verified = verifyStaged(otaSize, expectedSha256, latestVersion.c_str());
+  const auto verified = verifyStaged(otaSize, expectedSha256, latestVersion.c_str(), firmwareVariant());
   if (verified != OK) return verified;
   // CrossPoint validates the complete image, chip and board BEFORE any erase.
   // Never bypass that validation, even after the independent release hash check.

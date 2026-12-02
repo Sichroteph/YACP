@@ -26,6 +26,11 @@ int main() {
     for (const char* other : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c", "x4c-xlarge"})
       if (std::strcmp(variant, other)) assert(!matchesVariant(name, other));
   }
+  const char* classic = "YACP-2.0.0-yacp.785-X4-Classic.bin";
+  assert(matchesVariant(classic, "x4c"));
+  for (const char* other : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c-xlarge"}) {
+    assert(!matchesVariant(classic, other));
+  }
   assert(!matchesVariant("CrossPoint-1.7.2-yacp-tiny.bin", "tiny"));
   assert(!matchesVariant("YACP-1.7.2-yacp-x4pro-tiny.bin", "tiny"));
   assert(!matchesVariant("YACP-1.7.2-yacp-tiny.bin.exe", "tiny"));

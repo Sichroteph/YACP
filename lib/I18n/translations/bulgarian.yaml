@@ -122,6 +122,8 @@ STR_MOVE_FINISHED_TO_READ: "Измести завършените в папка 
 STR_REFRESH_FREQ: "Интервал на почистване"
 STR_KOREADER_SYNC: "CrossPoint Sync"
 STR_CHECK_UPDATES: "Проверка за актуализации"
+STR_OTA_STABLE: "Стабилна актуализация"
+STR_OTA_BETA: "Бета актуализация"
 STR_LANGUAGE: "Език"
 STR_KEYBOARD_LAYOUTS: "Клавиатурни подредби"
 STR_CLEAR_READING_CACHE: "Изчисти кеша на четенето"

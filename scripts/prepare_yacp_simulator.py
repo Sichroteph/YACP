@@ -56,3 +56,15 @@ if field not in text:
     http_client.write_text(text, encoding="utf-8")
 elif text.count(new_call) != 2:
     raise ValueError("Simulator HTTP client contains an incomplete compatibility patch")
+
+
+# YACP provides its production discovery code for stable/beta fixtures. Keep
+# the pinned simulator's non-destructive installation stub.
+ota = simulator_src / "simulator_ota.cpp"
+text = ota.read_text(encoding="utf-8")
+start = "bool OtaUpdater::isUpdateNewer()"
+end = "#ifdef CROSSINK_VERSION\nOtaUpdater::OtaUpdaterError"
+if start in text:
+    begin = text.index(start)
+    finish = text.index(end, begin)
+    ota.write_text(text[:begin] + text[finish:], encoding="utf-8")

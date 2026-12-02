@@ -827,16 +827,16 @@ struct Migration {
     }
     if (!Storage.exists(path.c_str())) return true;
     auto f = Storage.open(path.c_str());
-    uint8_t data[10]{};
-    if (!f || (f.size() != 4 && f.size() != 6 && f.size() != 10)) {
-      if (f) f.close();
-      return review(path, "unknown_progress_format") && retryingFallback;
-    }
+    if (!f) return false;
     const auto size = f.size();
+    uint8_t data[10]{};
+    if (size != 4 && size != 6 && size != 10) {
+      return f.close() && review(path, "unknown_progress_format");
+    }
     if (f.read(data, size) != int(size) || !f.close()) return false;
     const uint16_t spine = u16(data), page = u16(data + 2);
     if (spine >= epub.getSpineItemsCount()) {
-      return review(path, "missing_spine") && retryingFallback;
+      return review(path, "missing_spine");
     }
     uint32_t offset = size == 10 ? u32(data + 6) : 0;
     if (size != 10 && page != 0) {
@@ -846,7 +846,7 @@ struct Migration {
       }
       if (!cachedLine(section(source, spine, mode), page, line, sizeof(line)) ||
           !anchor->find(epub, spine, line, offset)) {
-        return review(path, "reading_anchor_requires_review") && retryingFallback;
+        return review(path, "reading_anchor_requires_review");
       }
     }
     put16(data + 2, 0);
@@ -899,11 +899,8 @@ struct Migration {
       if (!Storage.exists(saved.c_str())) return true;
       TextRecord record;
       const auto offset = readTextRecord(path, source, record) ? textAnchor(path, record) : std::nullopt;
-      // Refuse to activate an incomplete store when the previous passage is
-      // known to exist but cannot be mapped to the new parser.
-      if (!offset) {
-        return review(saved, "text_anchor_requires_review") && retryingFallback;
-      }
+      // Preserve the unverified position in the archive and import the rest.
+      if (!offset) return review(saved, "text_anchor_requires_review");
       uint8_t result[10]{};
       put32(result + 6, *offset);
       if (!io.append(target + "/progress.bin", result, sizeof(result))) return false;
@@ -1283,6 +1280,19 @@ struct Migration {
     }
     return false;
   }
+  static bool dailyHistoryContinues(const uint8_t* archived, const uint8_t* live) {
+    const auto archivedDay = u32(archived + 5), liveDay = u32(live + 5);
+    if (liveDay < archivedDay || liveDay - archivedDay >= 730) return false;
+    const auto shift = liveDay - archivedDay;
+    bool sharedReadingDay = false;
+    for (unsigned i = 0; i + shift < 730; ++i) {
+      const auto previous = u16(archived + 9 + 2 * i);
+      const auto current = u16(live + 9 + 2 * (i + shift));
+      if (current < previous) return false;
+      sharedReadingDay |= previous != 0 && current == previous;
+    }
+    return sharedReadingDay;
+  }
   struct FallbackSource {
     const char* root = ORIGINAL;
     const char* comparison = nullptr;
@@ -1315,7 +1325,7 @@ struct Migration {
     const bool liveGlobal = readGlobal(live, io.b);
     const bool bothGlobal = archivedGlobal && liveGlobal;
     const bool sameGlobal = bothGlobal && !memcmp(io.a, io.b, 159);
-    bool monotonic = bothGlobal && samePreferences && !nativeSettings;
+    bool monotonic = bothGlobal;
     bool increased = false;
     bool recordedGlobal = false;
     for (unsigned offset = 1; offset <= 13; offset += 4) {
@@ -1333,8 +1343,12 @@ struct Migration {
     for (unsigned i = 0; sameDaily && !recordedDaily && i < 730; ++i)
       recordedDaily = u16(days.get() + 9 + 2 * i) != 0;
     source.preferencesDiffer = !samePreferences || nativeSettings;
-    if (monotonic && increased) {
-      // Preserve the supported rollback with advancing cumulative totals.
+    // The archive's residual settings were checked above for native 2.0 provenance.
+    // The same old file in both directories does not determine the history's lineage.
+    const bool compatibleResidual = !nativeSettings || sameFile(residual, NATIVE_SETTINGS);
+    if (compatibleResidual && monotonic && increased && bothDaily &&
+        dailyHistoryContinues(days.get(), days.get() + 1469)) {
+      // Select one advancing history, never sum the two versions of that history.
       source.root = live;
       source.comparison = ORIGINAL;
       source.dailyHistory = liveDaily;

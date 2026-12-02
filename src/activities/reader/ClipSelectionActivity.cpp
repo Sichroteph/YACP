@@ -143,6 +143,15 @@ bool ClipSelectionActivity::extractWords() {
       LOG_ERR("DICT", "Low heap for selection (%u bytes)", static_cast<unsigned>(bytes));
       return false;
     }
+  } else if (pageCount() > 0) {
+    size_t firstPageWords = 0;
+    for (const auto& element : pageAt(0).elements) {
+      if (element->getTag() == TAG_PageLine) {
+        const auto* block = static_cast<const PageLine&>(*element).getBlock();
+        if (block && block->valid()) firstPageWords += block->wordCount();
+      }
+    }
+    capacity = std::min<size_t>(UINT16_MAX, std::max<size_t>(MAX_SELECTABLE_WORDS, firstPageWords + 10));
   }
   words = makeUniqueNoThrow<WordBox[]>(capacity);
   if (!words) {
@@ -452,10 +461,14 @@ bool ClipSelectionActivity::handleHomeGesture() {
 }
 
 void ClipSelectionActivity::loopButtons() {
-  const uint8_t buttons = selectionInput.pollButtons(mappedInput, millis());
+  const bool selectRange = gpio.deviceIsX3() && isLookup() && rangeStart < 0 &&
+                           mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 600);
+  uint8_t buttons = selectionInput.pollButtons(mappedInput, millis());
+  if (selectRange) buttons |= Input::INPUT_CONFIRM;
   if (buttons) {
     if (pendingButtonCount < pendingButtons.size()) {
-      pendingButtons[pendingButtonCount++] = buttons;
+      // Retain the one-shot hold while a refresh owns the render lock.
+      pendingButtons[pendingButtonCount++] = {buttons, selectRange};
     } else {
       LOG_ERR("CLIP", "Selection button queue full");
     }
@@ -465,7 +478,8 @@ void ClipSelectionActivity::loopButtons() {
   if (!lock.ownsLock()) return;
   size_t processed = 0;
   while (processed < pendingButtonCount) {
-    if (handleButtons(pendingButtons[processed++])) break;
+    const auto frame = pendingButtons[processed++];
+    if (handleButtons(frame.buttons, frame.selectRange)) break;
   }
   std::move(pendingButtons.begin() + processed, pendingButtons.begin() + pendingButtonCount, pendingButtons.begin());
   pendingButtonCount -= processed;
@@ -609,7 +623,7 @@ void ClipSelectionActivity::loop() {
   handleButtons(buttons);
 }
 
-bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
+bool ClipSelectionActivity::handleButtons(const uint8_t buttons, const bool selectRange) {
   if (actionPopup.handleButtons(buttons & Input::INPUT_PREVIOUS, buttons & Input::INPUT_NEXT,
                                 buttons & Input::INPUT_CONFIRM, buttons & Input::INPUT_BACK,
                                 [this] { requestUpdate(); }))
@@ -626,6 +640,13 @@ bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
   }
 
   if (buttons & Input::INPUT_CONFIRM) {
+    if (gpio.deviceIsX3() && isLookup() && rangeStart < 0) {
+      rangeStart = selected;
+      if (selectRange) {
+        requestUpdate();
+        return true;
+      }
+    }
     confirmSelection(isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip);
     return true;
   }
@@ -797,7 +818,9 @@ bool ClipSelectionActivity::renderIncremental() {
     const WordBox& cursor = words[selected];
     renderer.drawRect(cursor.x + offsetX, cursor.y + offset, cursor.width, cursor.height, true);
 
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
+    const auto labels =
+        mappedInput.mapLabels(tr(STR_BACK), gpio.deviceIsX3() && isLookup() ? tr(STR_LOOKUP) : tr(STR_SELECT),
+                              tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 
@@ -912,9 +935,11 @@ void ClipSelectionActivity::render(RenderLock&&) {
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 
-  const auto labels = mappedInput.mapLabels(
-      tr(STR_BACK), rangeStart < 0 ? tr(STR_SELECT) : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)), tr(STR_DIR_LEFT),
-      tr(STR_DIR_RIGHT));
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK),
+                                            rangeStart < 0 && !(gpio.deviceIsX3() && isLookup())
+                                                ? tr(STR_SELECT)
+                                                : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)),
+                                            tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer.displayBuffer();
 

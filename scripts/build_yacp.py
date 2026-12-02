@@ -19,10 +19,11 @@ ENVIRONMENTS = ("tiny", "x4pro", "x4c")
 SIMULATORS = ("simulator", "simulator_x3", "simulator_x4_pro", "simulator_x4_pro_uc8279", "simulator_x4_classic")
 X3_WAKE_ONLY_FLAG = "-DYACP_X3_WAKE_ONLY_TEST=1"
 X3_WAKE_FIRST_TURN_FLAG = "-DYACP_X3_WAKE_ONLY_TEST=2"
+OTA_DIAGNOSTIC_FLAG = "-DYACP_OTA_DIAGNOSTIC=1"
 
 
 def build(environment, pio, wsl_mirror=None, *, wsl_distro="Ubuntu",
-          wsl_pio="/home/christophe/.platformio/penv/bin/pio", x3_wake_only=0):
+          wsl_pio="/home/christophe/.platformio/penv/bin/pio", x3_wake_only=0, ota_diagnostic=False):
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     simulator = environment in SIMULATORS
@@ -32,6 +33,10 @@ def build(environment, pio, wsl_mirror=None, *, wsl_distro="Ubuntu",
         raise ValueError("The X3 wake experiment requires tiny")
     diagnostic_flag = {1: X3_WAKE_ONLY_FLAG, 2: X3_WAKE_FIRST_TURN_FLAG}.get(x3_wake_only)
     diagnostic = {1: "x3-wake-only", 2: "x3-wake-first-turn"}.get(x3_wake_only)
+    if ota_diagnostic:
+        if environment != "tiny" or x3_wake_only:
+            raise ValueError("The OTA diagnostic requires an ordinary Tiny target")
+        diagnostic_flag, diagnostic = OTA_DIAGNOSTIC_FLAG, "x3-ota-check"
     if simulator != bool(wsl_mirror):
         raise ValueError("A simulator build requires --wsl-mirror; firmware builds must not use it")
     if simulator:
@@ -120,7 +125,8 @@ def build(environment, pio, wsl_mirror=None, *, wsl_distro="Ubuntu",
     ticket = json.loads(ticket_path.read_text(encoding="utf-8"))
     if not ticket.get("consumed"):
         raise ValueError("Compilation did not execute the YACP source guard")
-    diagnostic_flags = {X3_WAKE_ONLY_FLAG, X3_WAKE_FIRST_TURN_FLAG}.intersection(ticket.get("build_flags", []))
+    diagnostic_flags = {X3_WAKE_ONLY_FLAG, X3_WAKE_FIRST_TURN_FLAG, OTA_DIAGNOSTIC_FLAG}.intersection(
+        ticket.get("build_flags", []))
     if diagnostic_flags != ({diagnostic_flag} if diagnostic_flag else set()):
         raise ValueError("X3 wake experiment flag does not match the build request")
     if simulator:
@@ -177,9 +183,13 @@ if __name__ == "__main__":
                              help="Build a diagnostic Tiny image only for X3")
     diagnostics.add_argument("--x3-wake-first-turn", action="store_const", const=2, dest="x3_wake_only",
                              help="Build the X3 wake experiment with a live reader after preview")
+    diagnostics.add_argument("--x3-ota-diagnostic", action="store_true", dest="ota_diagnostic",
+                             help="Build the private X3 OTA check report")
     args = parser.parse_args()
     if args.x3_wake_only and args.environment != "tiny":
         parser.error("X3 wake diagnostics require tiny")
+    if args.ota_diagnostic and args.environment != "tiny":
+        parser.error("The X3 OTA diagnostic requires tiny")
     with build_lock(ROOT):
         if args.environment == "all-local":
             if args.wsl_mirror:
@@ -190,4 +200,5 @@ if __name__ == "__main__":
                     raise SystemExit(status)
             raise SystemExit(0)
         raise SystemExit(build(args.environment, args.pio, args.wsl_mirror,
-                               wsl_distro=args.wsl_distro, wsl_pio=args.wsl_pio, x3_wake_only=args.x3_wake_only))
+                               wsl_distro=args.wsl_distro, wsl_pio=args.wsl_pio,
+                               x3_wake_only=args.x3_wake_only, ota_diagnostic=args.ota_diagnostic))

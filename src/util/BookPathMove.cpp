@@ -107,7 +107,7 @@ bool validPath(const std::string& path) {
   }
   return true;
 }
-bool sameFatName(const std::string& a, const std::string& b) {
+bool sameFatName(std::string_view a, std::string_view b) {
   if (a.size() != b.size()) return false;
   for (size_t i = 0; i < a.size(); ++i) {
     const auto lower = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; };
@@ -115,6 +115,12 @@ bool sameFatName(const std::string& a, const std::string& b) {
   }
   return true;
 }
+bool isReadBook(std::string_view path) {
+  return path.size() > 6 && sameFatName(path.substr(0, 6), "/Read/") &&
+         path.find('/', 6) == std::string_view::npos;
+}
+std::string_view baseName(std::string_view path) { return path.substr(path.find_last_of('/') + 1); }
+
 const char* legacyCachePrefix(const std::string& path) {
   if (FsHelpers::hasEpubExtension(path)) return "epub_";
   if (FsHelpers::hasXtcExtension(path)) return "xtc_";
@@ -229,6 +235,38 @@ bool complete(Plan& plan) {
   return true;
 }
 }  // namespace
+
+bool BookPathMove::matchesLegacyReadMove(const std::string& source, const std::string& target) {
+  if (source == target || !validPath(source) || !validPath(target) || !isReadBook(target) ||
+      !FsHelpers::hasEpubExtension(target) || !sameFatName(baseName(source), baseName(target))) return false;
+  if (sameFatName(source, target)) return true;
+  return !isReadBook(source) && !Storage.exists(source.c_str());
+}
+
+std::string BookPathMove::legacyReadDestination(const std::string& source) {
+  if (!validPath(source) || !FsHelpers::hasEpubExtension(source) || Storage.exists(source.c_str())) return {};
+  // Enumerate the actual names. Probing both spellings on a FAT card would
+  // otherwise mistake two aliases for two distinct destination books.
+  auto root = Storage.open("/");
+  if (!root || !root.isDirectory()) return {};
+  std::string result;
+  while (auto directory = root.openNextFile()) {
+    char folder[8]{};
+    if (!directory.isDirectory() || !directory.getName(folder, sizeof(folder)) ||
+        !sameFatName(folder, "Read")) continue;
+    directory.close();
+    const auto candidate = std::string("/") + folder + "/" + std::string(baseName(source));
+    auto book = Storage.open(candidate.c_str());
+    char name[PATH_SIZE]{};
+    if (!book || book.isDirectory() || !book.getName(name, sizeof(name)) || !sameFatName(name, baseName(source)))
+      continue;
+    const auto actual = std::string("/") + folder + "/" + name;
+    if (!matchesLegacyReadMove(source, actual)) continue;
+    if (!result.empty() && result != actual) return {};
+    result = actual;
+  }
+  return result;
+}
 
 bool BookPathMove::hasPending() { return Storage.exists(JOURNAL); }
 

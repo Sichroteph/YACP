@@ -140,6 +140,8 @@ STR_MOVE_FINISHED_TO_READ: "انتقال کتاب‌های تمام‌شده ب�
 STR_REFRESH_FREQ: "فاصله پاک‌سازی"
 STR_KOREADER_SYNC: "CrossPoint Sync"
 STR_CHECK_UPDATES: "بررسی به‌روزرسانی"
+STR_OTA_STABLE: "به‌روزرسانی پایدار"
+STR_OTA_BETA: "به‌روزرسانی بتا"
 STR_LANGUAGE: "زبان"
 STR_KEYBOARD_LAYOUTS: "چیدمان‌های صفحه‌کلید"
 STR_CLEAR_READING_CACHE: "پاک کردن داده‌های موقت مطالعه"

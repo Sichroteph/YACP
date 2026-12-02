@@ -73,6 +73,7 @@
 #include "util/BookPathMove.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/LegacyAnchor.h"
 #include "util/ScreenshotUtil.h"
 
 namespace {
@@ -307,7 +308,14 @@ bool EpubReaderActivity::loadBook() {
 
   loadLinkStack();
   loadCachedBookmarks();
-  if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
+  std::unique_ptr<legacy::ClippingAnchor> legacyClippingAnchor;
+  const auto resolveLegacyClipping = [&](Clipping& clipping, const char* text) {
+    if (!legacyClippingAnchor) legacyClippingAnchor = makeUniqueNoThrow<legacy::ClippingAnchor>();
+    if (legacyClippingAnchor) {
+      legacyClippingAnchor->find(*epub, clipping.spineIndex, text, clipping.startOffset, &clipping.endOffset);
+    }
+  };
+  if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub", resolveLegacyClipping)) {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
   }
   if (SETTINGS.trackReadingStats && !wakeTextPage.valid) ensureReadingSession();

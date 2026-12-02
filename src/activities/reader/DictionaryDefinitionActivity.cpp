@@ -699,7 +699,8 @@ void DictionaryDefinitionActivity::loop() {
   const bool longPress = lookup && mappedInput.wasScreenLongPress(sx, sy);
   const bool headerLongPress = longPress && !isPopup() && HeaderBackTapTarget::containsUnpadded(sx, sy);
   if (headerLongPress || mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    if (lookup && (headerLongPress || mappedInput.getHeldTime() >= ReaderUtils::GO_BACK_OR_HOME_MS)) {
+    if (lookup && ((gpio.deviceIsX3() && backgroundReader) || headerLongPress ||
+                   mappedInput.getHeldTime() >= ReaderUtils::GO_BACK_OR_HOME_MS)) {
       ActivityResult result;
       result.isCancelled = true;
       setResult(std::move(result));

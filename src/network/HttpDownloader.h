@@ -64,8 +64,8 @@ class HttpDownloader {
   static bool fetchUrl(const std::string& url, const DataCallback& onData, const std::string& username = "",
                        const std::string& password = "", const std::vector<Header>& headers = {});
 
-  // Verified HTTPS for OTA release metadata. Redirects are not accepted.
-  static bool fetchVerifiedMetadata(const std::string& url, const DataCallback& onData);
+  // CrossPoint HTTPS for OTA release metadata, without certificate verification or redirects.
+  static bool fetchOtaMetadata(const std::string& url, const DataCallback& onData);
 
   /**
    * Authentication and response inspection options for fetchUrl/postForm.

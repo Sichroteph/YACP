@@ -24,6 +24,7 @@ enum class SettingAction {
   Bluetooth,
   ClearCache,
   CheckForUpdates,
+  CheckForBetaUpdates,
   SdFirmwareUpdate,
   Language,
   DownloadFonts,

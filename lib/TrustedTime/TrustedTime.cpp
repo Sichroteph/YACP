@@ -127,12 +127,15 @@ bool syncNow(const uint32_t timeoutMs) {
   // configureSntp() (configTzTime) restarts SNTP if already running.
   configureSntp();
   const unsigned long deadline = millis() + timeoutMs;
-  while (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED && static_cast<long>(deadline - millis()) > 0) {
+  for (;;) {
+    // ESP-IDF resets COMPLETED after the first observation.
+    if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {
+      note();
+      return true;
+    }
+    if (static_cast<long>(deadline - millis()) <= 0) return false;
     delay(100);
   }
-  const bool synced = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
-  if (synced) note();
-  return synced;
 }
 
 int64_t trustedNow() {

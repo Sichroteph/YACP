@@ -7,6 +7,8 @@
 #include <memory>
 #include <string>
 
+class HalFile;
+
 #if defined(ARDUINO_ARCH_ESP32)
 #include <sdkconfig.h>
 #endif
@@ -53,8 +55,9 @@ class ClippingStore {
 
   static ClippingStore& getInstance() { return instance; }
 
+  using LegacyAnchorResolver = std::function<void(Clipping&, const char*)>;
   bool loadForBook(const std::string& filePath, const std::string& title, const std::string& author,
-                   const std::string& bookType);
+                   const std::string& bookType, const LegacyAnchorResolver& resolveLegacyAnchor = {});
   void unload();
 
   AddResult addClipping(uint16_t spineIndex, uint16_t startPage, uint16_t endPage, uint16_t pageCount,
@@ -80,6 +83,8 @@ class ClippingStore {
   static std::string filePathForBook(const std::string& filePath, const std::string& bookType) {
     return std::string(DIRECTORY) + "/" + bookType + "_" + std::to_string(std::hash<std::string>{}(filePath)) + ".bin";
   }
+  // Original path of an unambiguous archived EPUB in the legacy Read folder.
+  static std::string legacyReadSource(const std::string& path, const std::string& title, const std::string& author);
   static bool deleteForFilePath(const std::string& filePath, const std::string& bookType);
   // Move a book or folder together with its clipping stores and deletion journals.
   static bool moveBook(const std::string& from, const std::string& to);
@@ -103,10 +108,13 @@ class ClippingStore {
   std::string bookAuthor;
   std::string storeFilePath;
   bool dirty = false;
+  bool legacyImported = false;
 
   bool reserveClippings(size_t count);
+  bool importLegacyClippings(const LegacyAnchorResolver& resolveAnchor);
   bool readFromFile();
-  bool writeToFile(const std::string* replacementText = nullptr, size_t replacementIndex = SIZE_MAX);
+  bool writeToFile(const std::string* replacementText = nullptr, size_t replacementIndex = SIZE_MAX,
+                   HalFile* legacySource = nullptr, size_t legacyStart = SIZE_MAX);
 };
 
 inline bool clippingStoredRangeMatchesLayout(const Clipping& clipping, const uint16_t currentPageCount,

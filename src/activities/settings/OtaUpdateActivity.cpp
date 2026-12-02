@@ -9,10 +9,15 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/OtaCheckTrace.h"
 #include "network/OtaUpdater.h"
 
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
+#ifdef YACP_OTA_DIAGNOSTIC
+  ota_check_trace::event("wifi_result", success, WiFi.status());
+#endif
   if (!success) {
+    ota_check_trace::save();
     LOG_ERR("OTA", "WiFi connection failed, exiting");
     finish();
     return;
@@ -26,7 +31,10 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   }
   requestUpdateAndWait();
 
-  const auto res = updater.checkForUpdate();
+  const auto res = updater.checkForUpdate(channel);
+  const bool newer = res == OtaUpdater::OK && updater.isUpdateNewer();
+  ota_check_trace::event("check_result", res, newer);
+  ota_check_trace::save();
   // NO_UPDATE here means the release carries no firmware asset for this board
   // (expected until per-board assets are published) — not a failure.
   if (res == OtaUpdater::NO_UPDATE) {
@@ -46,7 +54,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     return;
   }
 
-  if (!updater.isUpdateNewer()) {
+  if (!newer) {
     LOG_DBG("OTA", "No new update available");
     {
       RenderLock lock(*this);
@@ -74,6 +82,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 
 void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
+  ota_check_trace::begin();
 
   // Turn on WiFi immediately
   LOG_DBG("OTA", "Turning on WiFi...");
@@ -87,6 +96,8 @@ void OtaUpdateActivity::onEnter() {
 
 void OtaUpdateActivity::onExit() {
   Activity::onExit();
+  ota_check_trace::event("flow_exit");
+  ota_check_trace::save();
 
   // Success path reboots via the SHUTTING_DOWN state's plain ESP.restart()
   // (loop() above) so the new firmware boots normally. Back-out paths land

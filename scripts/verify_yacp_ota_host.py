@@ -15,13 +15,14 @@ def run(output, release_json=None):
     output = output.absolute()
     output.mkdir(parents=True, exist_ok=False)
     base = ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",
-            "-fsanitize=address,undefined", "-g", "-I", "src/network", "-I", "lib/JsonParser"]
-    common = ["lib/JsonParser/ReleaseJsonParser.cpp", "lib/JsonParser/StreamingJsonParser.cpp"]
+            "-fsanitize=address,undefined", "-g", "-I", "src/network", "-I", "lib/JsonParser",
+            "-I", "freeink-sdk/libs/network/JsonSax/include"]
+    common = ["lib/JsonParser/ReleaseJsonParser.cpp", "freeink-sdk/libs/network/JsonSax/src/StreamingJsonParser.cpp"]
     cases = {
         "policy": base + ["test/yacp_ota/ReleasePolicyTest.cpp"] + common,
         "orchestration": base + ['-DCROSSPOINT_VERSION="1.7.2-yacp.169-tiny"',
             "-I", "test/yacp_ota/stubs", "-I", "lib/Memory", "test/yacp_ota/OtaUpdaterTest.cpp",
-            "src/network/OtaUpdater.cpp"] + common + ["-lcrypto"],
+            "src/network/OtaUpdater.cpp", "src/network/OtaUpdateCheck.cpp", "src/network/OtaReleaseCatalog.cpp"] + common + ["-lcrypto"],
     }
     with (output / "run.log").open("x", encoding="utf-8") as log:
         for name, command in cases.items():

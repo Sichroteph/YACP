@@ -1,5 +1,7 @@
 #include "WifiSelectionActivity.h"
 
+#include "network/OtaCheckTrace.h"
+
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -611,7 +613,9 @@ void WifiSelectionActivity::checkConnectionStatus() {
 #else
     if (halClock.isAvailable() && (!SETTINGS.clockHasBeenSynced || !rtcTimeValid)) {
 #endif
-      if (halClock.syncFromNTP()) {
+      const bool clockSynced = halClock.syncFromNTP();
+      ota_check_trace::event("wifi_rtc_sync", clockSynced);
+      if (clockSynced) {
         SETTINGS.clockHasBeenSynced = 1;
 #if FREEINK_MCU_C3
         SETTINGS.clockDateHasBeenSynced = 1;

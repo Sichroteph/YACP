@@ -9,7 +9,8 @@
     "003-uc8279-pro-monochrome-reinforcement.patch",
     "004-bq27220-current.patch",
     "x4pro-wake-trace.patch",
-    "x4pro-wake-trace-activations.patch"
+    "x4pro-wake-trace-activations.patch",
+    "x3-ota-tls-trace.patch"
   ],
   "hardware": {
     "tiny": [

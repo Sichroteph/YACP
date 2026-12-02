@@ -1,0 +1,35 @@
+{
+  "release": "YACP 2.0 beta 10",
+  "tag": "v2.0.0-yacp.939",
+  "source_fingerprint": "7442a730a242b69afe7e8f1bf5c78811c1a355f5ff240d10590b29f289f359da",
+  "sdk_commit": "5e94fe7480f019c89fbf691aef87523eb1b46704",
+  "sdk_patches": [
+    "001-rtc-write-verification.patch",
+    "002-explicit-ca-verification.patch",
+    "003-uc8279-pro-monochrome-reinforcement.patch",
+    "004-bq27220-current.patch",
+    "x4pro-wake-trace.patch",
+    "x4pro-wake-trace-activations.patch",
+    "x3-ota-tls-trace.patch"
+  ],
+  "previous_release_source_commit": "ce92be53c0a07ee185b1518b723073db4e17aab0",
+  "binaries": [
+    {
+      "name": "YACP-2.0.0-yacp.939-X3-X4-Original.bin",
+      "version": "2.0.0-yacp.939",
+      "environment": "tiny",
+      "sha256": "bc7464a60bb161273416a6c0080f624ec5b3e43189e16c371e9be02f31dac71c",
+      "bytes": 6062896,
+      "ota_headroom_bytes": 490704
+    },
+    {
+      "name": "YACP-2.0.0-yacp.937-X4-Pro.bin",
+      "version": "2.0.0-yacp.937",
+      "environment": "x4pro",
+      "sha256": "0843a59aaeffdc91e9babdd040c50b6cdb0bcabc4d50badc85ad0b0c64c4118f",
+      "bytes": 6182544,
+      "ota_headroom_bytes": 371056
+    }
+  ],
+  "build_context": "Use the guarded builder and pinned FreeInk SDK submodule. Apply the SDK patches in order. Build versions are reserved separately for each profile. Git and Windows line endings may differ. The local comment-only PlatformIO file is excluded by repository policy."
+}

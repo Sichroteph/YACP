@@ -82,7 +82,7 @@ class ClipSelectionActivity final : public Activity {
   void moveToPage(int pageOffset);
   void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip);
   void loopButtons();
-  bool handleButtons(uint8_t buttons);
+  bool handleButtons(uint8_t buttons, bool selectRange = false);
   Rect handleRect(int index, bool start) const;
   Rect actionRect() const;
   int selectionTop() const;
@@ -109,7 +109,11 @@ class ClipSelectionActivity final : public Activity {
   bool lookupAvailable = false;
   OptionPopup actionPopup;
   // ponytail: retain 16 button frames during refresh; increase only if overflow is observed.
-  std::array<uint8_t, 16> pendingButtons{};
+  struct ButtonFrame {
+    uint8_t buttons;
+    bool selectRange;
+  };
+  std::array<ButtonFrame, 16> pendingButtons{};
   size_t pendingButtonCount = 0;
   WordSelectionInput selectionInput;
   int fontId = 0;

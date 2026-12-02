@@ -129,6 +129,8 @@ STR_MOVE_FINISHED_TO_READ: "Переміщати прочитане в теку 
 STR_REFRESH_FREQ: "Інтервал очищення"
 STR_KOREADER_SYNC: "CrossPoint Sync"
 STR_CHECK_UPDATES: "Перевірити оновлення системи"
+STR_OTA_STABLE: "Стабільне оновлення"
+STR_OTA_BETA: "Бета-оновлення"
 STR_LANGUAGE: "Мова"
 STR_KEYBOARD_LAYOUTS: "Розкладка клавіатури"
 STR_CLEAR_READING_CACHE: "Очистити кеш книг"

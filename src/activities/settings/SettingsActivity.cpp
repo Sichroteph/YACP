@@ -151,7 +151,8 @@ StrId groupFor(SettingsSection section, const SettingInfo& setting) {
         case StrId::STR_TRACK_READING_STATS:
         case StrId::STR_IDLE_TIME_THRESHOLD:
           return StrId::STR_READING_STATS;
-        case StrId::STR_CHECK_UPDATES:
+        case StrId::STR_OTA_STABLE:
+        case StrId::STR_OTA_BETA:
         case StrId::STR_SD_FIRMWARE_UPDATE:
           return StrId::STR_SETTINGS_MAINTENANCE;
         case StrId::STR_CLOCK:
@@ -259,7 +260,8 @@ void SettingsActivity::rebuildSettings() {
   // stock layout has one app slot (partitions_picco.csv), so it cannot update
   // itself either way.
   if (!BoardConfig::isPicco()) {
-    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+    addAction(SettingsSection::General, StrId::STR_OTA_STABLE, SettingAction::CheckForUpdates);
+    addAction(SettingsSection::General, StrId::STR_OTA_BETA, SettingAction::CheckForBetaUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
@@ -519,7 +521,12 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::CheckForUpdates:
-        startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
+      case SettingAction::CheckForBetaUpdates:
+        startActivityForResult(
+            std::make_unique<OtaUpdateActivity>(
+                renderer, mappedInput, setting.action == SettingAction::CheckForBetaUpdates ? OtaUpdater::Channel::Beta
+                                                                                           : OtaUpdater::Channel::Stable),
+            resultHandler);
         break;
       case SettingAction::SdFirmwareUpdate:
         startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
