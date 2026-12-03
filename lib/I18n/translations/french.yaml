@@ -472,6 +472,7 @@ STR_CRASH_DESCRIPTION: "Un rapport détaillé a été enregistré sous crash_rep
 STR_CRASH_REASON: "Raison du plantage :"
 STR_CRASH_NO_REASON: "(Aucune raison enregistrée)"
 STR_TILT_PAGE_TURN: "Tourner par inclinaison"
+STR_TILT_NEXT_PAGE_ONLY: "Inclinaison : avancer uniquement"
 STR_KB_HINT_MOVE_CURSOR: "Appuyer GAUCHE ou DROITE pour déplacer le curseur"
 STR_KB_HINT_RETURN_CURSOR: "Appuyer GAUCHE pour revenir au curseur"
 STR_KB_HINT_HIDE_PASSWORD: "Maintenir DROITE puis appuyer [***] pour masquer"

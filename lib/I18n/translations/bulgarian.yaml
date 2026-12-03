@@ -404,6 +404,7 @@ STR_CRASH_DESCRIPTION: "Подробен отчет е запазен в crash_r
 STR_CRASH_REASON: "Причина за срива:"
 STR_CRASH_NO_REASON: "(Не е записана причина)"
 STR_TILT_PAGE_TURN: "Обръщане на страница чрез накланяне"
+STR_TILT_NEXT_PAGE_ONLY: "Накланяне: само следваща страница"
 STR_KB_HINT_MOVE_CURSOR: "Натисни ЛЯВО или ДЯСНО за преместване на курсора"
 STR_KB_HINT_RETURN_CURSOR: "Натисни ЛЯВО за връщане към позицията на курсора"
 STR_KB_HINT_HIDE_PASSWORD: "Задръж ДЯСНО и натисни [***] за скриване на паролата"

@@ -421,6 +421,7 @@ STR_CRASH_DESCRIPTION: "A részletes jelentés a crash_report.txt fájlba lett m
 STR_CRASH_REASON: "Összeomlás oka:"
 STR_CRASH_NO_REASON: "(Nem került rögzítésre ok)"
 STR_TILT_PAGE_TURN: "Döntéses lapozás"
+STR_TILT_NEXT_PAGE_ONLY: "Döntés: csak következő oldal"
 STR_KB_HINT_MOVE_CURSOR: "Nyomd meg a BALRA vagy JOBBRA gombot a kurzor mozgatásához"
 STR_KB_HINT_RETURN_CURSOR: "Nyomd meg a BALRA-t a kurzorpozícióhoz való visszatéréshez"
 STR_KB_HINT_HIDE_PASSWORD: "Tartsd nyomva a JOBBRA-t, majd nyomd meg a [***]-ot a jelszó elrejtéséhez"

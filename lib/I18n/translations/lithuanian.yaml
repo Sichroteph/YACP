@@ -421,6 +421,7 @@ STR_CRASH_DESCRIPTION: "Ataskaita išsaugota crash_report.txt faile. Įtraukite 
 STR_CRASH_REASON: "Klaidos priežastis:"
 STR_CRASH_NO_REASON: "(Priežastis neįrašyta)"
 STR_TILT_PAGE_TURN: "Puslapio vertimas pakreipiant"
+STR_TILT_NEXT_PAGE_ONLY: "Pakreipimas: tik pirmyn"
 STR_KB_HINT_MOVE_CURSOR: "KAIRĖ arba DEŠINĖ žymeklio judinimui"
 STR_KB_HINT_RETURN_CURSOR: "KAIRĖ grįžimui į žymeklio vietą"
 STR_KB_HINT_HIDE_PASSWORD: "Laikykite DEŠINĘ ir spauskite [***] slaptažodžiui slėpti"

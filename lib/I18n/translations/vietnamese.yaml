@@ -572,6 +572,7 @@ STR_CRASH_DESCRIPTION: "Báo cáo chi tiết đã được lưu vào crash_repor
 STR_CRASH_REASON: "Lý do crash:"
 STR_CRASH_NO_REASON: "(Không có lý do nào được ghi nhận)"
 STR_TILT_PAGE_TURN: "Lật trang khi nghiêng"
+STR_TILT_NEXT_PAGE_ONLY: "Nghiêng: chỉ trang tiếp theo"
 STR_KB_HINT_MOVE_CURSOR: "Nhấn TRÁI hoặc PHẢI để di chuyển con trỏ"
 STR_KB_HINT_RETURN_CURSOR: "Nhấn TRÁI để quay lại vị trí con trỏ"
 STR_KB_HINT_HIDE_PASSWORD: "Giữ PHẢI rồi nhấn [***] để ẩn mật khẩu"

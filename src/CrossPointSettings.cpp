@@ -162,6 +162,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["frontButtonOrientationAware"] = frontButtonOrientationAware;
   doc["sideButtonOrientationAware"] = sideButtonOrientationAware;
   doc["tiltPageTurn"] = tiltPageTurn;
+  doc["tiltNextPageOnly"] = tiltNextPageOnly;
   // The Pro UI hides this C3 preference; retain it across device migrations.
   doc["fadingFix"] = fadingFix;
   doc["tiltPageTurnLastMode"] = tiltPageTurn != TILT_OFF ? tiltPageTurn : tiltPageTurnLastMode;
@@ -381,6 +382,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
                                                           : 0;
   if (!fading.isNull() && !fading.is<bool>() && (!fading.is<int>() || fading.as<int>() < 0 || fading.as<int>() > 1))
     needsResave = true;
+  const auto tiltNextOnly = doc["tiltNextPageOnly"];
+  tiltNextPageOnly = tiltNextOnly.is<int>() && tiltNextOnly.as<int>() == 1;
   const auto tiltMode = doc["tiltPageTurn"];
   tiltPageTurn = tiltMode.is<int>() && tiltMode.as<int>() >= 0 && tiltMode.as<int>() < TILT_PAGE_TURN_COUNT
                      ? static_cast<uint8_t>(tiltMode.as<int>())

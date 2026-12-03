@@ -130,6 +130,7 @@ StrId groupFor(SettingsSection section, const SettingInfo& setting) {
         case StrId::STR_SIDE_BTN_LONG_PRESS:
         case StrId::STR_READER_SIDE_ORIENTATION:
         case StrId::STR_TILT_PAGE_TURN:
+        case StrId::STR_TILT_NEXT_PAGE_ONLY:
           return StrId::STR_SETTINGS_SIDE_BUTTONS;
         case StrId::STR_TOUCH_READER_CONTROLS:
         case StrId::STR_NEXT_PAGE_GESTURE:

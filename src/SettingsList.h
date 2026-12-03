@@ -465,11 +465,11 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
               return s.nameId == StrId::STR_SIDE_BTN_LONG_PRESS;
             }), v.end());
   }
-  if (!halTiltSensor.isAvailable()) {
-    v.erase(
-        std::remove_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_TILT_PAGE_TURN; }),
-        v.end());
-  }
+  const bool tiltAvailable = halTiltSensor.isAvailable();
+  v.erase(std::remove_if(v.begin(), v.end(), [&](const SettingInfo& s) {
+            return (s.nameId == StrId::STR_TILT_PAGE_TURN && !tiltAvailable) ||
+                   (s.nameId == StrId::STR_TILT_NEXT_PAGE_ONLY && (!tiltAvailable || !gpio.deviceIsX3()));
+          }), v.end());
   // Clock settings need the RTC, as on the device (ClockSettingsActivity).
   if (!halClock.isAvailable()) {
     v.erase(std::remove_if(v.begin(), v.end(),

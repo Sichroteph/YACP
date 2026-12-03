@@ -421,6 +421,7 @@ STR_CRASH_DESCRIPTION: "Podrobná správa bola uložená do súboru crash_report
 STR_CRASH_REASON: "Dôvod zlyhania:"
 STR_CRASH_NO_REASON: "(Nebola zaznamenaná žiadna príčina)"
 STR_TILT_PAGE_TURN: "Otáčanie strán naklonením"
+STR_TILT_NEXT_PAGE_ONLY: "Náklon: len ďalšia strana"
 STR_KB_HINT_MOVE_CURSOR: "Stlačte VĽAVO alebo VPRAVO pre presun kurzora"
 STR_KB_HINT_RETURN_CURSOR: "Stlačte VĽAVO pre návrat na pozíciu kurzora"
 STR_KB_HINT_HIDE_PASSWORD: "Podržte VPRAVO a potom stlačte [***] na skrytie hesla"

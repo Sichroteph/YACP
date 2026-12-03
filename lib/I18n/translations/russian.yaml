@@ -560,6 +560,7 @@ STR_CRASH_DESCRIPTION: "Подробный отчёт сохранён в crash_
 STR_CRASH_REASON: "Причина сбоя:"
 STR_CRASH_NO_REASON: "(Причина не указана)"
 STR_TILT_PAGE_TURN: "Перелистывание наклоном"
+STR_TILT_NEXT_PAGE_ONLY: "Наклон: только вперёд"
 STR_KB_HINT_MOVE_CURSOR: "Нажмите ВЛЕВО/ВПРАВО для перемещения курсора"
 STR_KB_HINT_RETURN_CURSOR: "Нажмите ВЛЕВО для возврата к курсору"
 STR_KB_HINT_HIDE_PASSWORD: "Удерживайте ВПРАВО + [***], чтобы скрыть пароль"

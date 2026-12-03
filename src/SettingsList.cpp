@@ -219,6 +219,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context, std::optional<StrId
     emit(buildShortPowerButtonSetting());
     // Always persisted; getSettingsList() hides it when the IMU probe fails.
     emit(tiltPageTurnSetting());
+    emit(SettingInfo::Toggle(StrId::STR_TILT_NEXT_PAGE_ONLY, &CrossPointSettings::tiltNextPageOnly,
+                             "tiltNextPageOnly", StrId::STR_CAT_CONTROLS));
     emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
                              "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
     if (!BoardConfig::hasTouch())

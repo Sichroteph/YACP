@@ -509,6 +509,7 @@ STR_CRASH_DESCRIPTION: "Szczegółowy raport zapisano w crash_report.txt. Dołą
 STR_CRASH_REASON: "Powód awarii:"
 STR_CRASH_NO_REASON: "(Nie odnotowano powodu)"
 STR_TILT_PAGE_TURN: "Kartkowanie przechyłem"
+STR_TILT_NEXT_PAGE_ONLY: "Przechylenie: tylko dalej"
 STR_KB_HINT_MOVE_CURSOR: "Naciśnij LEWO lub PRAWO, aby przesunąć kursor"
 STR_KB_HINT_RETURN_CURSOR: "Naciśnij LEWO, aby wrócić do pozycji kursora"
 STR_KB_HINT_HIDE_PASSWORD: "Przytrzymaj PRAWO, potem naciśnij [***], aby ukryć hasło"

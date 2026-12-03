@@ -423,6 +423,7 @@ STR_CRASH_DESCRIPTION: "En detaljert rapport ble lagret i crash_report.txt. Legg
 STR_CRASH_REASON: "Krasjårsak:"
 STR_CRASH_NO_REASON: "(Ingen årsak ble registrert)"
 STR_TILT_PAGE_TURN: "Vipp for å bla"
+STR_TILT_NEXT_PAGE_ONLY: "Vipp: bare neste side"
 STR_KB_HINT_MOVE_CURSOR: "Trykk VENSTRE eller HØYRE for å flytte markøren"
 STR_KB_HINT_RETURN_CURSOR: "Trykk VENSTRE for å gå tilbake til markørposisjonen"
 STR_KB_HINT_HIDE_PASSWORD: "Hold HØYRE og trykk [***] for å skjule passord"

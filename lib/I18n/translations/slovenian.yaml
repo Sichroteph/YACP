@@ -421,6 +421,7 @@ STR_CRASH_DESCRIPTION: "Podrobno poročilo je bilo shranjeno v crash_report.txt.
 STR_CRASH_REASON: "Vzrok napake:"
 STR_CRASH_NO_REASON: "(Vzrok ni bil zabeležen)"
 STR_TILT_PAGE_TURN: "Obračanje strani z nagibom"
+STR_TILT_NEXT_PAGE_ONLY: "Nagib: samo naslednja stran"
 STR_KB_HINT_MOVE_CURSOR: "Pritisni LEVO ali DESNO za premik kazalke"
 STR_KB_HINT_RETURN_CURSOR: "Pritisni LEVO za vrnitev na položaj kazalke"
 STR_KB_HINT_HIDE_PASSWORD: "Pridrži DESNO in pritisni [***] za skritje gesla"

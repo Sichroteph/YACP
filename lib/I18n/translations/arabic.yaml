@@ -430,6 +430,7 @@ STR_CRASH_DESCRIPTION: "تم حفظ تقرير مفصل في الملف crash_re
 STR_CRASH_REASON: "سبب التعطل:"
 STR_CRASH_NO_REASON: "(لم يتم تسجيل سبب)"
 STR_TILT_PAGE_TURN: "تقليب الصفحة بالإمالة"
+STR_TILT_NEXT_PAGE_ONLY: "الإمالة: الصفحة التالية فقط"
 STR_KB_HINT_MOVE_CURSOR: "اضغط زر اليمين أو اليسار لتحريك المؤشر"
 STR_KB_HINT_RETURN_CURSOR: "اضغط زر اليسار للعودة إلى موضع المؤشر"
 STR_KB_HINT_HIDE_PASSWORD: "اضغط مطولا على زر اليمين ثم اضغط [***] لإخفاء كلمة المرور"

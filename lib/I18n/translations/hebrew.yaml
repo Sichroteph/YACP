@@ -540,6 +540,7 @@ STR_CRASH_DESCRIPTION: "דוח מפורט נשמר בקובץ crash_report.txt. 
 STR_CRASH_REASON: "סיבת הקריסה:"
 STR_CRASH_NO_REASON: "(לא תועדה סיבה)"
 STR_TILT_PAGE_TURN: "העברת דף בהטיה"
+STR_TILT_NEXT_PAGE_ONLY: "הטיה: העמוד הבא בלבד"
 STR_KB_HINT_MOVE_CURSOR: "לחץ ימינה או שמאלה כדי להזיז את הסמן"
 STR_KB_HINT_RETURN_CURSOR: "לחץ שמאלה כדי לחזור למיקום הסמן"
 STR_KB_HINT_HIDE_PASSWORD: "החזק ימינה ולחץ על [***] כדי להסתיר סיסמה"

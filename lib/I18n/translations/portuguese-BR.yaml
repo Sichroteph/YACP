@@ -480,6 +480,7 @@ STR_CRASH_DESCRIPTION: "Um relatório detalhado foi salvo em crash_report.txt. P
 STR_CRASH_REASON: "Motivo da falha:"
 STR_CRASH_NO_REASON: "(Nenhum motivo registrado)"
 STR_TILT_PAGE_TURN: "Virar página por inclinação"
+STR_TILT_NEXT_PAGE_ONLY: "Inclinar: só próxima página"
 STR_KB_HINT_MOVE_CURSOR: "Pressione ESQ ou DIR para mover o cursor"
 STR_KB_HINT_RETURN_CURSOR: "Pressione ESQ para retornar à posição do cursor"
 STR_KB_HINT_HIDE_PASSWORD: "Segure DIR e pressione [***] para ocultar a senha"

@@ -419,6 +419,7 @@ STR_CRASH_DESCRIPTION: "Падрабязная справаздача захав
 STR_CRASH_REASON: "Прычына збою:"
 STR_CRASH_NO_REASON: "(Прычына не зафіксавана)"
 STR_TILT_PAGE_TURN: "Перагортванне нахілам"
+STR_TILT_NEXT_PAGE_ONLY: "Нахіл: толькі наперад"
 STR_KB_HINT_MOVE_CURSOR: "Націсніце ЎЛЕВА ці ЎПРАВА, каб перамясціць курсор"
 STR_KB_HINT_RETURN_CURSOR: "Націсніце ЎЛЕВА, каб вярнуцца да курсора"
 STR_KB_HINT_HIDE_PASSWORD: "Утрымлівайце ЎПРАВА, потым [***], каб схаваць пароль"

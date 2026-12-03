@@ -1,5 +1,6 @@
 #include "RoundedRaffTheme.h"
 
+#include <CrossPointSettings.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
@@ -223,20 +224,39 @@ void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, 
   const bool backDisabled = (btn1 == nullptr || btn1[0] == '\0');
   const int leftGroupX = sidePadding;
   const int rightGroupX = leftGroupX + groupWidth + groupGap;
-  const std::string backLabel = backDisabled ? "" : std::string(btn1);
+  std::string backLabel = backDisabled ? "" : std::string(btn1);
   // Callers should provide the button labels. If a label is not specified, it should render empty.
-  const std::string selectText = (btn2 && btn2[0] != '\0') ? std::string(btn2) : "";
-  const std::string upText = (btn3 && btn3[0] != '\0') ? std::string(btn3) : "";
-  const std::string downText = (btn4 && btn4[0] != '\0') ? std::string(btn4) : "";
+  std::string selectText = (btn2 && btn2[0] != '\0') ? std::string(btn2) : "";
+  std::string upText = (btn3 && btn3[0] != '\0') ? std::string(btn3) : "";
+  std::string downText = (btn4 && btn4[0] != '\0') ? std::string(btn4) : "";
 
   // Ensure button hints always "win" visually even if other elements accidentally render into this area.
   renderer.fillRect(leftGroupX, hintY, groupWidth, hintHeight, false);
   renderer.fillRect(rightGroupX, hintY, groupWidth, hintHeight, false);
 
   renderer.drawRoundedRect(leftGroupX, hintY, groupWidth, hintHeight, 2, kBottomRadius, true);
-  const int selectWidth = renderer.getTextWidth(kGuideFontId, selectText.c_str(), EpdFontFamily::REGULAR);
-  const int downWidth = renderer.getTextWidth(kGuideFontId, downText.c_str(), EpdFontFamily::REGULAR);
-  constexpr int innerEdgePadding = 9;
+  const bool yacpX3 = gpio.deviceIsX3() && SETTINGS.uiTheme == CrossPointSettings::YACP;
+  const int innerEdgePadding = yacpX3 ? 15 : (gpio.deviceIsX3() ? 11 : 9);
+  const auto textWidth = [&](const std::string& label) {
+    return renderer.getTextWidth(kGuideFontId, label.c_str(), EpdFontFamily::REGULAR);
+  };
+  if (yacpX3) {
+    constexpr int minLabelGap = 8;
+    const int available = groupWidth - 2 * innerEdgePadding - minLabelGap;
+    const auto fitPair = [&](std::string& left, std::string& right) {
+      const int leftWidth = textWidth(left);
+      const int rightWidth = textWidth(right);
+      if (leftWidth + rightWidth <= available) return;
+      const int leftBudget = std::max(available / 2, available - rightWidth);
+      if (leftWidth > leftBudget) left = renderer.truncatedText(kGuideFontId, left.c_str(), leftBudget);
+      const int rightBudget = available - textWidth(left);
+      if (rightWidth > rightBudget) right = renderer.truncatedText(kGuideFontId, right.c_str(), rightBudget);
+    };
+    fitPair(backLabel, selectText);
+    fitPair(upText, downText);
+  }
+  const int selectWidth = textWidth(selectText);
+  const int downWidth = textWidth(downText);
 
   const int backX = leftGroupX + innerEdgePadding;
   const int selectX = leftGroupX + groupWidth - innerEdgePadding - selectWidth;

@@ -97,8 +97,12 @@ inline uint8_t pageLongPressBehavior(const bool fromSide) {
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
-  const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
-  const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
+  // Gesture remapping adapted from CrossInk (15c701643e391cd71594e3bfaf460c2f41838e85).
+  const bool tiltForward = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
+  const bool tiltBack = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
+  const bool tiltNextOnly = SETTINGS.tiltNextPageOnly && gpio.deviceIsX3() && halTiltSensor.isAvailable();
+  const bool tiltNext = tiltForward || (tiltNextOnly && tiltBack);
+  const bool tiltPrev = tiltBack && !tiltNextOnly;
   const bool swapFront = input.isNavDirectionSwapped();
   const auto prevButton = swapFront ? MappedInputManager::Button::Right : MappedInputManager::Button::Left;
   const auto nextButton = swapFront ? MappedInputManager::Button::Left : MappedInputManager::Button::Right;

@@ -433,6 +433,7 @@ STR_CRASH_DESCRIPTION: "گزارش کامل در crash_report.txt ذخیره ش�
 STR_CRASH_REASON: "دلیل خرابی:"
 STR_CRASH_NO_REASON: "(دلیلی ثبت نشده)"
 STR_TILT_PAGE_TURN: "ورق زدن با کج کردن دستگاه"
+STR_TILT_NEXT_PAGE_ONLY: "کج کردن: فقط صفحه بعد"
 STR_KB_HINT_MOVE_CURSOR: "برای جابه‌جایی مکان‌نما LEFT یا RIGHT را بزنید"
 STR_KB_HINT_RETURN_CURSOR: "برای برگشت به مکان‌نما LEFT را بزنید"
 STR_KB_HINT_HIDE_PASSWORD: "RIGHT را نگه دارید و [***] را بزنید تا رمز مخفی شود"

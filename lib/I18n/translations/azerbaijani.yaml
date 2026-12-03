@@ -563,6 +563,7 @@ STR_CRASH_DESCRIPTION: "Ətraflı hesabat crash_report.txt faylında saxlanıld�
 STR_CRASH_REASON: "Çöküş səbəbi:"
 STR_CRASH_NO_REASON: "(Heç bir səbəb qeydə alınmayıb)"
 STR_TILT_PAGE_TURN: "Yana əyməklə səhifəni çevir"
+STR_TILT_NEXT_PAGE_ONLY: "Əymə: yalnız növbəti səhifə"
 STR_KB_HINT_MOVE_CURSOR: "SOL və ya SAĞ ilə kursoru hərəkət etdir"
 STR_KB_HINT_RETURN_CURSOR: "SOL ilə kursorun mövqeyinə qaytar"
 STR_KB_HINT_HIDE_PASSWORD: "Şifrəni gizlətmək üçün SAĞ bas saxla və [***] seç"
