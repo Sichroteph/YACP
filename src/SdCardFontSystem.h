@@ -31,7 +31,7 @@ class SdCardFontSystem {
   ~SdCardFontSystem();
   SdCardFontSystem(const SdCardFontSystem&) = delete;
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
-  /// Discover SD card fonts and load user's saved selection. Call once during setup.
+  /// Register built-ins and discover SD fonts only for an explicit saved selection. Call once during setup.
   void begin(GfxRenderer& renderer, const EpdFontFamily& small, const EpdFontFamily& ui10, const EpdFontFamily& ui12);
 
   /// Ensure the correct SD font family is loaded for the current settings.
@@ -40,6 +40,8 @@ class SdCardFontSystem {
   /// Also re-discovers if the registry has been marked dirty (e.g. by web upload).
   /// Settings previews can defer retries so the displayed family list stays stable.
   void ensureLoaded(GfxRenderer& renderer, bool retryUnavailable = true);
+
+  bool changeReaderFontSize(bool larger);
 
   static bool supportsUiFont(const SdCardFontFamilyInfo& family);
 
@@ -61,6 +63,10 @@ class SdCardFontSystem {
   /// Returns 0 if not found. Used by CrossPointSettings::getReaderFontId().
   int resolveFontId(const char* familyName, uint8_t pointSize) const;
 
+  SdCardFontRegistry& registry() {
+    ensureRegistry();
+    return registry_;
+  }
   const SdCardFontRegistry& registry() const { return registry_; }
 
   /// Mark the registry as needing re-discovery.
@@ -76,6 +82,9 @@ class SdCardFontSystem {
   void refreshRegistry();
 
  private:
+  void ensureRegistry();
+  bool registryLoaded_ = false;
+  std::atomic<bool> fontReloadRequired_{false};
   bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void clearCpfontUiFallbacks(GfxRenderer& renderer);

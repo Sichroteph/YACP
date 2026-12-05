@@ -26,6 +26,8 @@ def block(source, signature, semicolon=False):
 
 methods = "\n".join(block(viewer, signature) for signature in (
     "bool DictionaryDefinitionActivity::prepareDefinition",
+    "bool DictionaryDefinitionActivity::usesCompactDictionary",
+    "int DictionaryDefinitionActivity::chooseDefinitionFont",
     "bool DictionaryDefinitionActivity::layoutHtmlPages",
     "int DictionaryDefinitionActivity::measureSpan",
     "bool DictionaryDefinitionActivity::reserveLines",
@@ -97,7 +99,15 @@ struct HalMemory {
   static Heap getDefaultHeap() { return {available, available}; }
   static Heap getInternalHeap() { return getDefaultHeap(); }
 };
-struct EpdFontFamily { enum Style { REGULAR, BOLD }; };
+constexpr int YACP_ATKINSONNEXT_12_FONT_ID = 1;
+struct EpdFontFamily {
+  enum Style { REGULAR, BOLD, ITALIC, BOLD_ITALIC };
+  float size = 14.0f;
+  float getSizeInPixels() const { return size; }
+  bool hasCodepoint(uint32_t cp, Style = REGULAR) const {
+    return (cp >= 0x20 && cp < 0x7f) || cp == 0xe9;
+  }
+};
 struct BlockStyle { bool isRtl = false; };
 struct TextBlock {
   struct SourceRange { uint32_t start, end; };
@@ -124,6 +134,9 @@ struct FontCacheManager {
 };
 struct Renderer {
   FontCacheManager cache;
+  std::map<int, EpdFontFamily> fonts{{0, {14.0f}}, {YACP_ATKINSONNEXT_12_FONT_ID, {12.0f}}};
+  const auto& getFontMap() const { return fonts; }
+  int styledFont = -1;
   size_t maxPreparedBytes = 0;
   size_t prepareCalls = 0;
   int preparedStyles = 0;
@@ -134,7 +147,7 @@ struct Renderer {
     while (*ptr) { utf8NextCodepoint(&ptr); ++width; }
     return width;
   }
-  bool isSdCardFont(int) const { return true; }
+  bool isSdCardFont(int font) const { return font == 0; }
   void ensureSdCardFontReady(int, const char* text, int styles) {
     cache.released = false;
     maxPreparedBytes = std::max(maxPreparedBytes, std::strlen(text));
@@ -148,7 +161,9 @@ struct Renderer {
     return static_cast<int>(10.0f * compression + 0.5f);
   }
 };
-struct Settings {
+struct CrossPointSettings {
+  enum { DICT_DEFINITION_BOOK, DICT_DEFINITION_COMPACT };
+  int dictionaryDefinitionStyle = DICT_DEFINITION_BOOK;
   bool touchReaderControls = true;
   float lineCompression = 1.0f;
   int getReaderFontId() const { return 0; }
@@ -211,13 +226,20 @@ struct ClipSelectionActivity {
 ''' + return_selection_for + r'''
 bool styledAvailable = false;
 bool buildDictionaryHtmlPages(Renderer& renderer, const std::string&, uint16_t, uint16_t,
-                               std::vector<std::unique_ptr<Page>>& pages) {
+                               std::vector<std::unique_ptr<Page>>& pages, int fontId) {
+  renderer.styledFont = fontId;
   renderer.cache.released = false;
   if (!styledAvailable) return false;
   for (int i = 0; i < 4; ++i) pages.push_back(std::make_unique<Page>());
   return true;
 }
 std::string htmlToPlainText(std::string text, char) { return text; }
+struct DictionaryHistory {
+  static void record(const char*, const std::string&) {}
+};
+static struct Gpio {
+  bool deviceIsX3() const { return false; }
+} gpio;
 struct DictionaryDefinitionActivity {
   struct PlainSelectionLine;
 ''' + structs + r'''
@@ -226,6 +248,9 @@ struct DictionaryDefinitionActivity {
   bool htmlDefinition = false;
   Definition content;
   std::unique_ptr<LookupState> lookup;
+  std::unique_ptr<int> history;
+  const void* backgroundReader = nullptr;
+  bool isPopup() const { return static_cast<bool>(history); }
   StrId message{};
   unsigned long messageTime = 0;
   bool messageVisible = false;
@@ -250,6 +275,8 @@ struct DictionaryDefinitionActivity {
     callback = std::move(handler);
   }
   bool prepareDefinition(Definition&, bool forcePlain = false);
+  bool usesCompactDictionary() const;
+  int chooseDefinitionFont(const std::string&) const;
   bool layoutHtmlPages(Definition&);
   bool reserveLines(Definition&, size_t);
   bool wrapText(Definition&);
@@ -263,6 +290,35 @@ struct DictionaryDefinitionActivity {
 };
 ''' + methods + r'''
 int main() {
+  {
+    Dictionary dict;
+    DictionaryDefinitionActivity compact;
+    compact.content.text = "A caf\xC3\xA9 definition";
+    compact.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dict, "Test");
+    assert(compact.prepareDefinition(compact.content));
+    assert(compact.content.fontId == SETTINGS.getReaderFontId());
+    SETTINGS.dictionaryDefinitionStyle = CrossPointSettings::DICT_DEFINITION_COMPACT;
+    assert(compact.prepareDefinition(compact.content));
+    assert(compact.content.fontId == YACP_ATKINSONNEXT_12_FONT_ID);
+    assert(compact.chooseDefinitionFont("Unsupported \xE4\xB8\xAD") == SETTINGS.getReaderFontId());
+    assert(compact.chooseDefinitionFont("RTL \xD8\xA8") == SETTINGS.getReaderFontId());
+    compact.renderer.fonts.at(0).size = 12.0f;
+    assert(compact.chooseDefinitionFont("Book already uses 12 pt") == SETTINGS.getReaderFontId());
+    compact.renderer.fonts.at(0).size = 16.0f;
+    compact.htmlDefinition = true;
+    styledAvailable = true;
+    compact.content.text = "<p>A definition</p>";
+    assert(compact.prepareDefinition(compact.content));
+    assert(compact.content.fontId == YACP_ATKINSONNEXT_12_FONT_ID);
+    assert(compact.renderer.styledFont == YACP_ATKINSONNEXT_12_FONT_ID);
+    assert(compact.chooseDefinitionFont("<p>An entity &#20013;</p>") == SETTINGS.getReaderFontId());
+    compact.lookup.reset();
+    assert(compact.chooseDefinitionFont("A clipping") == SETTINGS.getReaderFontId());
+    compact.history = std::make_unique<int>();
+    assert(compact.chooseDefinitionFont("History entry") == YACP_ATKINSONNEXT_12_FONT_ID);
+    styledAvailable = false;
+    SETTINGS.dictionaryDefinitionStyle = CrossPointSettings::DICT_DEFINITION_BOOK;
+  }
   {
     DictionaryDefinitionActivity rtlView;
     std::string rtl;
@@ -278,7 +334,7 @@ int main() {
   Dictionary dictionary;
   dictionary.entries = {{10, "first entry one two three four five six"}, {20, "other definition"}};
   DictionaryDefinitionActivity view;
-  view.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary);
+  view.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary, "Test");
   view.lookup->query = "same";
   view.content.headword = "same";
   view.content.text = dictionary.entries.at(10);
@@ -430,7 +486,7 @@ int main() {
   // Short Back restores one entry; long Back waits for release and cancels the entire flow.
   for (const unsigned long heldMs : {999ul, 1000ul, 2000ul}) {
     DictionaryDefinitionActivity backView;
-    backView.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary);
+    backView.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary, "Test");
     backView.lookup->depth = 1;
     backView.lookup->history[0].query = "same";
     backView.content.text = dictionary.entries.at(20);
@@ -499,7 +555,7 @@ int main() {
          restored.lastWord == 5);
   // Long Back also exits at the first definition, where there are no ancestors.
   DictionaryDefinitionActivity root;
-  root.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary);
+  root.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary, "Test");
   root.mappedInput.released = true;
   root.mappedInput.heldMs = 1000;
   root.handleBack();
@@ -518,7 +574,7 @@ int main() {
     SETTINGS.touchReaderControls = controlsEnabled;
     for (const auto& target : longPressTargets) {
       DictionaryDefinitionActivity touchView;
-      touchView.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary);
+      touchView.lookup = std::make_unique<DictionaryDefinitionActivity::LookupState>(dictionary, "Test");
       touchView.content.text = dictionary.entries.at(10);
       assert(touchView.prepareDefinition(touchView.content));
       touchView.mappedInput.longPress = true;
@@ -544,7 +600,7 @@ int main() {
 dictionary_source = (ROOT / "src/util/Dictionary.cpp").read_text()
 lookup_methods = "\n".join(block(dictionary_source, name) for name in (
     "std::string Dictionary::cleanWord", "void Dictionary::stemVariants", "bool Dictionary::lookup"
-))
+)).replace("const bool exactHeadword) {", "[[maybe_unused]] const bool exactHeadword) {")
 lookup_harness = r'''
 #include <algorithm>
 #include <cassert>
@@ -599,7 +655,7 @@ class Dictionary {
   bool readDefinition(DictLocation, std::string&, LookupResult*, bool = false, bool* = nullptr) { return false; }
   static std::string cleanWord(const char*);
   static void stemVariants(const std::string&, std::vector<std::string>&);
-  bool lookup(const char*, std::string&, std::string&, LookupResult*);
+  bool lookup(const char*, std::string&, std::string&, LookupResult*, bool = false);
 };
 ''' + lookup_methods + r'''
 int main() {

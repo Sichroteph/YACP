@@ -8,7 +8,9 @@
 
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
+#include "EpubReaderActivity.h"
 #include "components/UITheme.h"
+#include "util/DictionaryHistory.h"
 
 namespace {
 
@@ -35,7 +37,12 @@ void DictionaryWordSelectActivity::performLookup() {
   }
   if (!dictOpenAttempted) {
     dictOpenAttempted = true;
-    dictOpenOk = dict.open(SETTINGS.dictionaryName);
+    dictionaryName = SETTINGS.readerDictionaryName();
+    dictOpenOk = dict.open(dictionaryName);
+    if (!dictOpenOk && dictionaryName != SETTINGS.dictionaryName) {
+      dictionaryName = SETTINGS.dictionaryName;
+      if (dictionaryName[0]) dictOpenOk = dict.open(dictionaryName);
+    }
     // needsIndex() opens and validates the .qidx sidecar, so ask it once per
     // open rather than once per word: the answer only changes when we build
     // the sidecar ourselves, which is handled below.
@@ -60,18 +67,21 @@ void DictionaryWordSelectActivity::performLookup() {
   const bool found = ok && dict.lookup(lookupText.c_str(), definition, headword, &result);
 
   if (found) {
+    const bool hasTouch = mappedInput.hasTouch();
     {
       RenderLock lock;
       popup = Popup::None;
-      page.reset();
+      if (!hasTouch) page.reset();
     }
     if (SETTINGS.vocabularyHistoryEnabled &&
         !VocabularyStore::append(vocabulary, lookupText, headword, definition, dict.definitionsAreHtml())) {
       LOG_ERR("VOCAB", "Could not save successful dictionary lookup");
     }
-    auto activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(headword),
-                                                                    std::move(definition), dict.definitionsAreHtml());
-    if (!activity || !activity->enableLookup(dict, std::move(lookupText))) {
+    // The covered selector keeps the existing page alive as the popup background.
+    auto activity = makeUniqueNoThrow<DictionaryDefinitionActivity>(
+        renderer, mappedInput, std::move(headword), std::move(definition), dict.definitionsAreHtml(),
+        hasTouch ? page.get() : nullptr, marginLeft, marginTop, &reader);
+    if (!activity || !activity->enableLookup(dict, dictionaryName, std::move(lookupText))) {
       LOG_ERR("DICT", "OOM: definition activity");
       popup = Popup::Error;
       popupMsg = StrId::STR_DICT_LOW_MEMORY;
@@ -79,6 +89,7 @@ void DictionaryWordSelectActivity::performLookup() {
       requestUpdate();
       return;
     }
+    DictionaryHistory::record(dictionaryName, activity->getHeadword());
     startActivityForResult(std::move(activity), [this](const ActivityResult& result) {
       setResult(ActivityResult{result});
       finish();
@@ -151,6 +162,7 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
   scope.endScanAndPrewarm();
   if (page) page->render(renderer, fontId, marginLeft, marginTop);
+  if (mappedInput.hasTouch()) reader.renderStatusBar();
 
   if (popup != Popup::None) {
     GUI.drawPopup(renderer, I18N.get(popupMsg));

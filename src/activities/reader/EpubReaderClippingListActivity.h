@@ -8,9 +8,10 @@
 
 class EpubReaderClippingListActivity final : public UiListActivity {
  public:
-  EpubReaderClippingListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  EpubReaderClippingListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool fromHome = false);
 
   void onEnter() override;
+  void onExit() override;
   void render(RenderLock&&) override;
 
  private:
@@ -36,6 +37,7 @@ class EpubReaderClippingListActivity final : public UiListActivity {
   int windowStart = -1;
   int windowCount = 0;
   OptionPopup confirmPopup;
+  const bool fromHome;
   bool confirmingDelete = false;
   bool initialListRender = true;
 };

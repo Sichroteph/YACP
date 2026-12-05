@@ -186,8 +186,8 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .scrollBarWidth = 4,
                                  .scrollBarRightOffset = 5,
                                  .homeTopPadding = 40,
-                                 .homeCoverHeight = 400,
-                                 .homeCoverTileHeight = 400,
+                                 .homeCoverHeight = 320,
+                                 .homeCoverTileHeight = 320,
                                  .homeRecentBooksCount = 1,
                                  .homeContinueReadingInMenu = false,
                                  .homeMenuTopOffset = 10,
@@ -239,7 +239,8 @@ class BaseTheme {
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
-  static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
+  static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total,
+                              bool showPercentage = true);
   void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
                        bool showPercentage = true) const;  // Left aligned (reader mode)
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
@@ -248,7 +249,7 @@ class BaseTheme {
   // Shared by every theme's drawButtonHints(): centres a hint label in its box,
   // wrapping to two lines rather than overflowing when it's too wide to fit.
   static void drawHintLabel(const GfxRenderer& renderer, int fontId, const char* label, int x, int boxWidth, int boxTop,
-                            int boxHeight);
+                            int boxHeight, int textPadding = 4);
   virtual void drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const;
   // Menu row height as DRAWN by drawButtonMenu. HomeActivity builds its touch
   // grid from this, so hit bands always match the visuals (RoundedRaff derives
@@ -281,6 +282,12 @@ class BaseTheme {
   static constexpr int HEADER_STATUS_HEIGHT = 20;
   static constexpr int HEADER_STATUS_EDGE_INSET = 22;
   static int headerStatusInset();
+  static Rect readerTopClockBounds(const GfxRenderer& renderer, int topY = -1);
+  static void drawReaderTopClock(const GfxRenderer& renderer, int topY = -1, const char* previewTime = nullptr,
+                                 bool clearBackground = false);
+  static void drawReaderSplitStatus(const GfxRenderer& renderer, const char* bookTitle, const char* chapterTitle,
+                                    float bookProgress, int currentPage, int pageCount, bool bookmarked, int previewTop = -1,
+                                    int paddingBottom = 0);
   virtual void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                              const char* rightLabel = nullptr) const;
   virtual void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
@@ -296,7 +303,9 @@ class BaseTheme {
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
                             std::string title, const int paddingBottom = 0, const int textYOffset = 0,
                             const bool fillMargin = true, const bool isPageBookmarked = false,
-                            const bool pageCountEstimated = false);
+                            const bool pageCountEstimated = false, const char* timeLeft = nullptr,
+                            const int progressBarTopY = -1, const uint32_t referencePage = 0,
+                            const uint32_t referencePageCount = 0);
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;

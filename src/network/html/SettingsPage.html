@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Settings - CrossPoint Reader</title>
+  <title>Settings - YACP</title>
   <style>
     .save-container {
       margin: 20px 0;
@@ -14,22 +14,16 @@
       padding: 12px;
       margin: 10px 0;
     }
-    .controls-group {
-      margin-top: 24px;
-    }
-    .controls-group h3 {
-      margin: 0 0 8px;
-    }
-    .controls-group .setting-control {
-      max-width: 100%;
-    }
-    .controls-group select {
-      max-width: 100%;
-    }
     .item-actions {
       display: flex;
       gap: 8px;
       margin-top: 8px;
+    }
+    .mode-hint {
+      display: block;
+    }
+    .mode-hint:empty {
+      display: none;
     }
   </style>
   <link rel="stylesheet" href="/assets/web.css" />
@@ -39,6 +33,11 @@
   <!--#include file="shared/Header.html.inc" -->
 <main class="page-content">
 
+
+  <div class="card" id="category-container" style="display:none;">
+    <label for="settings-category">Category</label>
+    <select id="settings-category" disabled></select>
+  </div>
 
   <div id="settings-container">
     <div class="loader-container">
@@ -75,21 +74,23 @@
   }
 
 
-  function renderControl(setting, suffix = '') {
-    const id = 'setting-' + setting.key + suffix;
+  function renderControl(setting) {
+    const id = 'setting-' + setting.key;
+    const disabled = setting.disabled ? ' disabled' : '';
 
     if (setting.type === 'toggle') {
       const checked = setting.value ? 'checked' : '';
       return '<label class="toggle-switch">' +
-        '<input type="checkbox" id="' + id + '" ' + checked + ' onchange="handleSettingChanged(\'' + setting.key + '\')">' +
+        '<input type="checkbox" id="' + id + '" ' + checked + disabled + ' onchange="handleSettingChanged(\'' + setting.key + '\')">' +
         '<span class="toggle-slider"></span></label>';
     }
 
     if (setting.type === 'enum') {
-      let html = '<select id="' + id + '" onchange="handleSettingChanged(\'' + setting.key + '\', this)">';
+      let html = '<select id="' + id + '"' + disabled + ' onchange="handleSettingChanged(\'' + setting.key + '\')">';
       setting.options.forEach(function(opt, idx) {
         const selected = idx === setting.value ? ' selected' : '';
-        html += '<option value="' + idx + '"' + selected + '>' + escapeHtml(opt) + '</option>';
+        const optionDisabled = (setting.disabledOptions || []).includes(idx) ? ' disabled' : '';
+        html += '<option value="' + idx + '"' + selected + optionDisabled + '>' + escapeHtml(opt) + '</option>';
       });
       html += '</select>';
       return html;
@@ -231,103 +232,114 @@
   }
 
   function updateSettingsVisibility() {
-    // Footnotes is display index 4 in both SettingsList.h Power option lists.
-    const footnotesSelected = getControlValue('shortPwrBtn') === 4 || getControlValue('doublePwrBtn') === 4;
-    const row = document.getElementById('row-setting-pwrBtnFootnoteBack');
-    if (row) row.style.display = footnotesSelected ? '' : 'none';
+    const shortPwrBtnVal = getControlValue('shortPwrBtn');
+    const pwrBtnFootnoteBackRow = document.getElementById('row-setting-pwrBtnFootnoteBack');
+    if (pwrBtnFootnoteBackRow) {
+      if (shortPwrBtnVal === 4) {
+        pwrBtnFootnoteBackRow.style.display = '';
+      } else {
+        pwrBtnFootnoteBackRow.style.display = 'none';
+      }
+    }
   }
 
-  function handleSettingChanged(key, source) {
-    if (key === 'longPressButtonBehavior' && source) {
-      getControl(key).value = source.value;
-      const duplicate = document.getElementById('setting-' + key + '-side');
-      if (duplicate) duplicate.value = source.value;
-    }
+  function handleSettingChanged(key) {
+    if (key === 'displayMode') syncDisplayMode(true);
     syncQuickResumeTimeoutForSleepScreen(key === 'sleepScreen', key === 'quickResumeSleepScreen');
-    if (key === 'shortPwrBtn' || key === 'doublePwrBtn') {
+    if (key === 'shortPwrBtn') {
       updateSettingsVisibility();
     }
     markChanged();
   }
 
-  function renderSettingRow(setting, suffix = '') {
-    const name = setting.key === 'longPressButtonBehavior' ? 'Page turn long press' : setting.name;
-    return '<div class="setting-row" id="row-setting-' + setting.key + suffix + '">' +
-      '<label class="setting-name" for="setting-' + setting.key + suffix + '">' + escapeHtml(name) + '</label>' +
-      '<span class="setting-control">' + renderControl(setting, suffix) + '</span></div>';
+  function syncDisplayMode(changed, keys = ['refreshFrequency', 'textAntiAliasing']) {
+    const mode = findSetting('displayMode');
+    if (!mode || mode.magicFlashAvailable === false) return;
+    const magic = getControlValue('displayMode') === 0;
+    keys.forEach(function(key) {
+      const setting = findSetting(key);
+      const el = document.getElementById('setting-' + key);
+      if (!setting || !el) return;
+      if (changed && magic) setting.classicValue = getValue(setting);
+      setControlValue(key, magic ? 0 : setting.classicValue);
+      el.disabled = magic;
+      el.title = magic ? setting.disabledHint : '';
+      const hint = document.getElementById('mode-hint-' + key);
+      if (hint) hint.textContent = magic ? setting.disabledHint : '';
+    });
   }
 
-  function renderCategory(settings) {
-    const definitions = [
-      ['Home button gestures', ['homeButtonTapAction', 'homeButtonDoubleTapAction', 'homeButtonLongPressAction']],
-      ['Power button', ['shortPwrBtn', 'doublePwrBtn', 'pwrBtnFootnoteBack']],
-      ['Front buttons', ['frontButtonFollowOrientation', 'backShortToFileBrowser']],
-      ['Side buttons', ['sideButtonLayout', 'sideButtonFollowOrientation']],
-      ['Taps and gestures', ['touchReaderControls', 'pageTurnGesture', 'previousPageGesture', 'tapForReaderMenu']]
-    ];
-    const assigned = new Set();
-    let grouped = '';
-    definitions.forEach(function(definition) {
-      const title = definition[0];
-      const keys = definition[1];
-      if (!settings.some(function(s) { return keys.includes(s.key); })) return;
-      if (title === 'Front buttons') keys.push('longPressButtonBehavior', 'longPressMenuFunction');
-      if (title === 'Side buttons') keys.push('longPressButtonBehavior');
-      grouped += '<section class="controls-group"><h3>' + title + '</h3>';
-      keys.forEach(function(key) {
-        const setting = settings.find(function(s) { return s.key === key; });
-        if (!setting) return;
-        const suffix = assigned.has(key) ? '-side' : '';
-        grouped += renderSettingRow(setting, suffix);
-        assigned.add(key);
+  const categoryPicker = document.getElementById('settings-category');
+  const loadedCategories = new Map();
+  let shownCategory;
+
+  async function showCategory(id) {
+    const container = document.getElementById('settings-container');
+    if (!loadedCategories.has(id)) {
+      const response = await fetch('/api/settings?category=' + encodeURIComponent(id));
+      if (!response.ok) throw new Error('Failed to load settings: ' + response.status);
+      const settings = await response.json();
+      const card = document.createElement('div');
+      card.className = 'card';
+      let html = '<h2>' + escapeHtml(categoryPicker.selectedOptions[0].textContent) + '</h2>';
+      settings.forEach(function(s) {
+        originalValues[s.key] = s.value;
+        allSettings.push(s);
+        html += '<div class="setting-row" id="row-setting-' + s.key + '">' +
+          '<span class="setting-name"><label for="setting-' + s.key + '">' + escapeHtml(s.name) + '</label>' +
+            (s.availabilityHint ? '<small class="mode-hint">' + escapeHtml(s.availabilityHint) + '</small>' : '') +
+            (s.disabledHint ? '<small class="mode-hint" id="mode-hint-' + s.key + '"></small>' : '') +
+          '</span>' +
+          '<span class="setting-control">' + renderControl(s) + '</span>' +
+          '</div>';
       });
-      grouped += '</section>';
-    });
-    // Unmapped settings stay visible, including board-specific controls.
-    return settings.filter(function(s) { return !assigned.has(s.key); }).map(function(s) {
-      return renderSettingRow(s);
-    }).join('') + grouped;
+      card.innerHTML = html;
+      container.appendChild(card);
+      loadedCategories.set(id, card);
+      if (id === 'display') syncDisplayMode(false, ['refreshFrequency']);
+      if (id === 'reader') syncDisplayMode(false, ['textAntiAliasing']);
+    }
+
+    if (shownCategory) loadedCategories.get(shownCategory).style.display = 'none';
+    loadedCategories.get(id).style.display = '';
+    shownCategory = id;
+    updateSettingsVisibility();
   }
+
+  categoryPicker.addEventListener('change', async function() {
+    categoryPicker.disabled = true;
+    const save = document.getElementById('saveBtn');
+    const saveWasDisabled = save.disabled;
+    save.disabled = true;
+    try {
+      await showCategory(categoryPicker.value);
+    } catch (e) {
+      categoryPicker.value = shownCategory;
+      showWebToast(e.message, true);
+    } finally {
+      categoryPicker.disabled = false;
+      save.disabled = saveWasDisabled;
+    }
+  });
 
   async function loadSettings() {
     try {
-      const response = await fetch('/api/settings');
-      if (!response.ok) {
-        throw new Error('Failed to load settings: ' + response.status);
-      }
-      allSettings = await response.json();
-
-      // Store original values
-      originalValues = {};
-      allSettings.forEach(function(s) {
-        originalValues[s.key] = s.value;
-      });
-
-      // Group by category
-      const groups = {};
-      allSettings.forEach(function(s) {
-        if (!groups[s.category]) groups[s.category] = [];
-        groups[s.category].push(s);
+      const response = await fetch('/api/settings/categories');
+      if (!response.ok) throw new Error('Failed to load categories: ' + response.status);
+      const categories = await response.json();
+      categories.forEach(function(category) {
+        categoryPicker.add(new Option(category.label, category.id));
       });
 
       const container = document.getElementById('settings-container');
-      let html = '';
-
-      for (const category in groups) {
-        html += '<div class="card"><h2>' + escapeHtml(category) + '</h2>';
-        html += renderCategory(groups[category]);
-        html += '</div>';
-      }
-
-      container.innerHTML = html;
-      updateSettingsVisibility();
+      const loader = container.firstElementChild;
+      await showCategory(categoryPicker.value);
+      loader.remove();
+      document.getElementById('category-container').style.display = '';
       document.getElementById('save-container').style.display = '';
       document.getElementById('saveBtn').disabled = true;
       preserveQuickResumeTimeoutOn = getControlValue('quickResumeSleepScreen') === 1;
-      quickResumeTimeoutAutoEnabled = false;
-      if (syncQuickResumeTimeoutForSleepScreen(true, false)) {
-        markChanged();
-      }
+      if (syncQuickResumeTimeoutForSleepScreen(true, false)) markChanged();
     } catch (e) {
       console.error(e);
       document.getElementById('settings-container').innerHTML =
@@ -355,6 +367,7 @@
       return;
     }
 
+    categoryPicker.disabled = true;
     try {
       const response = await fetch('/api/settings', {
         method: 'POST',
@@ -379,6 +392,7 @@
     }
 
     btn.textContent = 'Save Settings';
+    categoryPicker.disabled = false;
   }
 
   // --- Wi-Fi Network Management ---
@@ -529,6 +543,11 @@
   function renderOpdsServer(srv, idx) {
     const isNew = idx === -1;
     const id = isNew ? 'new' : idx;
+    const format = Number.isInteger(srv.filenameFormat) ? srv.filenameFormat : 255;
+    const formatOptions = [[255, 'Default'], [0, 'Author - Title'], [1, 'Title - Author'], [2, 'Title']]
+      .map(function([value, label]) {
+        return '<option value="' + value + '"' + (format === value ? ' selected' : '') + '>' + label + '</option>';
+      }).join('');
     return '<div class="item-box" id="opds-' + id + '" oninput="enableItemSave(this)">' +
       '<div class="setting-row">' +
         '<span class="setting-name">Server Name</span>' +
@@ -545,6 +564,10 @@
       '<div class="setting-row">' +
         '<span class="setting-name">Password</span>' +
         '<span class="setting-control"><input type="password" id="opds-pass-' + id + '" placeholder="' + (srv.hasPassword ? '(unchanged)' : '') + '"></span>' +
+      '</div>' +
+      '<div class="setting-row">' +
+        '<label class="setting-name" for="opds-format-' + id + '">Filename format</label>' +
+        '<span class="setting-control"><select id="opds-format-' + id + '">' + formatOptions + '</select></span>' +
       '</div>' +
       renderOpdsHeaderRows(srv, id) +
       '<div class="item-actions">' +
@@ -598,6 +621,7 @@
       name: document.getElementById('opds-name-' + id).value,
       url: document.getElementById('opds-url-' + id).value,
       username: document.getElementById('opds-user-' + id).value,
+      filenameFormat: Number(document.getElementById('opds-format-' + id).value),
     };
     // Only include password in payload when the user actually typed something;
     // omitting it tells the server to keep the existing password.
@@ -656,6 +680,7 @@
     await loadSettings();
     await loadWifiNetworks();
     await loadOpdsServers();
+    categoryPicker.disabled = false;
   })();
 </script>
 </body>

@@ -1,32 +1,87 @@
+---
+title: Controls
+nav_order: 13
+---
+
 # Controls
 
-Open **Settings → Controls** to configure buttons and touch input. The available
-options depend on the device.
+The Controls menu lets you customize front buttons, side buttons, and reader shortcuts.
 
-- **Home button gestures** opens the existing gesture assignments.
-- **Power button** contains **Short click** and **Double click**.
-- **Front buttons** contains remapping, orientation, Back behavior, and the two
-  long-press settings at the bottom.
-- **Side buttons** contains the reader layout, orientation, and page-turn long press.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+## Settings Menu Layout
 
-On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
-right. The remapping preview follows this order.
+### Power Button
 
-**Page turn long press** is shared by Front buttons and Side buttons. Changing it
-in either group changes the same setting.
+- Short-press action
+- Long-press action
 
-**Double click** offers the same actions as **Short click**, plus **Frontlight**
-to toggle the light on devices that have one. It is not offered where the power
-button is also Confirm. It defaults to Frontlight on X4 Pro and EEGO A4 and to
-Ignore elsewhere. With a double-click action enabled, a single
-click waits up to half a second before its action runs. A double click runs only
-its assigned action. Set Double click to **Ignore** to remove this wait.
-Reader actions such as page turn and footnotes apply while reading. Sleep,
-screen refresh, Confirm, and the frontlight retain their usual behavior.
+### Front Buttons
 
-On X4 Pro, set **Home button gestures → Tap → Browse Files** to return from
-a reading page to the folder containing the current book. You can also assign
-Browse Files to Double Tap or Long Press. These assignments apply while reading;
-the default Tap action remains Home. Set Double Tap to Ignore if you want a
-single tap to act without waiting for a possible second tap.
+- Remap front buttons
+- Remap front buttons while reading
+- Orientation aware
+- Long-press behavior (in-reader only)
+- Long-press back action (in-reader only)
+- Long-press menu action (in-reader only)
+
+Note: Even though some actions assigned to the front buttons could be used globally, they are restricted to apply within the reader only due to the dynamic nature of the front buttons (they can mean different things based on the screen you're on).
+
+### Side Buttons
+
+- Layout
+- Orientation aware
+- Long-press action
+
+## Side Button Long-press Action
+
+When set to `Change Font Size`, hold a side button for about 2 seconds:
+
+- Up increases font size
+- Down decreases font size
+
+When set to `Orientation Change`, hold a side button for about 2 seconds:
+- Up cycles through the orientations in the following order: `Landscape CCW` -> `Inverted` -> `Landscape CW` -> `Portrait`
+- Down cycles through the orientations in the following order: `Landscape CW` -> `Inverted` -> `Landscape CCW` -> `Portrait`
+
+When set to `Previous Page`, holding either side button turns back exactly one page as soon as the hold threshold is
+reached. The normal short press keeps the configured page-turn direction. Release the button before another long-press
+page turn can occur. This action is available in EPUB, TXT, and XTC readers.
+
+
+## Power, Back, and Menu Button Actions
+
+Defaults:
+
+- Short-press Power Button Action: Ignore
+- Long-press Power Button Action: Sleep
+- Long-press Back Button Action: Browse Files
+- Long Press Menu Button Action: Ignore
+
+Available actions include:
+
+- Ignore
+- Sleep
+- Page Turn
+- Refresh Screen
+- Change Font
+- Guide Dots
+- Bionic Reading
+- Toggle Bookmark
+- Sync Progress
+- Mark as Finished
+- Reading Stats
+- Take Screenshot
+- Auto Page Turn Interval
+- File Transfer
+- Calibre Wireless
+- Join a Network
+- Create Hotspot
+- Tilt Page Turn (X3 only)
+- Footnotes
+- Dark Mode
+- Browse Files
+
+## Footnote Shortcut
+
+When a shortcut is mapped to Footnotes, the shortcut opens the footnotes submenu while reading. If the current page has only one footnote, CrossInk opens that referenced page directly.
+
+The **Quick-return from Footnotes** setting controls whether the Power button acts like Back after opening a footnote page, making it faster to return to the original reading position.

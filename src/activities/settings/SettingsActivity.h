@@ -26,6 +26,7 @@ enum class SettingAction {
   ClearCache,
   RefreshLibrary,
   CheckForUpdates,
+  CheckForBetaUpdates,
   SdFirmwareUpdate,
   Language,
   DownloadFonts,
@@ -39,6 +40,10 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+  RemapReaderButtons,
+  PowerStats,
+  BackupStats,
+  OpenGroup,
 };
 
 struct SettingInfo {
@@ -194,7 +199,7 @@ enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public UiListActivity {
   const SettingsSection section;
-  const ControlsGroup controlsGroup;
+  const StrId group;
   std::vector<SettingInfo> settings;
 
   bool preserveQuickResumeTimeoutOn = false;
@@ -213,6 +218,8 @@ class SettingsActivity final : public UiListActivity {
   void rebuildRowItems();
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
+  void openDeviceNameEditor();
+  void openReadingIdlePicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
@@ -226,7 +233,7 @@ class SettingsActivity final : public UiListActivity {
 
  public:
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
-                   ControlsGroup controlsGroup = ControlsGroup::Root);
+                   StrId group = StrId::STR_NONE_OPT);
   void onEnter() override;
   void render(RenderLock&& lock) override;
 };

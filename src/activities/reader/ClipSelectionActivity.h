@@ -34,7 +34,7 @@ class ClipSelectionActivity final : public Activity {
   // The definition viewer retains these pages until this child exits.
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                         std::span<const std::unique_ptr<Page>> borrowedPages, int marginLeft, int marginTop,
-                        Selection selection, int initialX = -1, int initialY = -1);
+                        Selection selection, int initialX = -1, int initialY = -1, int fontId = 0);
 
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
@@ -82,7 +82,7 @@ class ClipSelectionActivity final : public Activity {
   void moveToPage(int pageOffset);
   void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip);
   void loopButtons();
-  bool handleButtons(uint8_t buttons);
+  bool handleButtons(uint8_t buttons, bool selectRange = false);
   Rect handleRect(int index, bool start) const;
   Rect actionRect() const;
   int selectionTop() const;
@@ -106,7 +106,11 @@ class ClipSelectionActivity final : public Activity {
   bool lookupAvailable = false;
   OptionPopup actionPopup;
   // ponytail: retain 16 button frames during refresh; increase only if overflow is observed.
-  std::array<uint8_t, 16> pendingButtons{};
+  struct ButtonFrame {
+    uint8_t buttons;
+    bool selectRange;
+  };
+  std::array<ButtonFrame, 16> pendingButtons{};
   size_t pendingButtonCount = 0;
   WordSelectionInput selectionInput;
   int fontId = 0;

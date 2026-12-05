@@ -229,6 +229,7 @@ class GfxRenderer {
   int getScreenHeight() const;
   void tapToLogical(float nx, float ny, int& outX, int& outY) const;
   void displayBuffer(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
+  void restorePageFromSleepCover() const;
   // One-shot: the next displayBuffer(), displayBufferAsync(), or
   // displayGrayscaleBase() call uses `mode`
   // instead of what its caller asked for, then the override clears itself.
@@ -438,10 +439,14 @@ class GfxRenderer {
   // Settle the full frame after displaying the B/W base and before writing
   // the grayscale planes (no-op on X4).
   void preconditionGrayscale() const;
+  void preconditionGrayscale(int x, int y, int w, int h) const;
   // Display the framebuffer as the base frame for a grayscale overlay that
   // follows (X3: OEM differential base waveform; others: plain display with
   // `fallback`).
   void displayGrayscaleBase(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
+  void displayMonochromeReinforcement() const;
+  // Same BW base, keeping panel power on until the next base or grayscale pass.
+  void displayGrayscaleBaseIntermediate(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
   bool displayGrayscaleBase(HalDisplay::GrayscaleMode mode,
                             HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
   void copyGrayscaleLsbBuffers() const;

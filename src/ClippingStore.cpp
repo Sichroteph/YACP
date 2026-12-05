@@ -1,5 +1,7 @@
 #include "ClippingStore.h"
 
+#include <CredentialIntegrity.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -9,19 +11,75 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstring>
 #include <ctime>
-#include <functional>
 
 #include "clippings/ClippingPreview.h"
+#include "util/BookPathMove.h"
 
 namespace {
 constexpr uint8_t LEGACY_VERSION = 1;
 constexpr uint8_t LAYOUT_VERSION = 3;
 constexpr uint8_t VERSION = 4;
-constexpr char CLIPPINGS_DIR[] = "/.crosspoint/clippings";
 constexpr size_t TEXT_COPY_BUFFER_SIZE = 128;
 constexpr size_t HEADER_STRING_MAX = CLIPPING_TEXT_MAX;
+constexpr uint16_t LEGACY_CLIPPINGS_PER_BOOK = 64;
+constexpr uint16_t LEGACY_CLIPPING_TEXT_MAX = 512;
+constexpr char LEGACY_CLIPPINGS_DIR[] = "/.yacp-migration-v1/original/clippings/";
+constexpr char LEGACY_MIGRATION_COMPLETE[] = "/.yacp-migration-v1/complete";
+constexpr uint8_t LEGACY_MIGRATION_MARK[] = {'Y', 'A', 'C', 'P', 'M', 'I', 'G', 1};
+// Previous v4 readers ignore trailing bytes. Keep the receipt with the records
+// so an interrupted rewrite cannot publish clips separately from the receipt.
+constexpr uint8_t LEGACY_IMPORT_RECEIPT[] = {'Y', 'A', 'C', 'P', 'C', 'L', 'P', 1};
+
+bool readClippingHeader(HalFile& file, uint8_t& version, uint16_t& count, std::string& title,
+                        std::string& author, std::string& path) {
+  return serialization::tryReadPod(file, version) && version >= LEGACY_VERSION && version <= VERSION &&
+         serialization::tryReadPod(file, count) && serialization::tryReadString(file, title, HEADER_STRING_MAX) &&
+         serialization::tryReadString(file, author, HEADER_STRING_MAX) &&
+         serialization::tryReadString(file, path, HEADER_STRING_MAX);
+}
+
+std::string legacyClippingName(const std::string& path) {
+  return "epub_" + std::to_string(credential_integrity::crc32(path)) + ".bin";
+}
+
+bool legacyMigrationCompleted() {
+  auto complete = Storage.open(LEGACY_MIGRATION_COMPLETE);
+  uint8_t mark[sizeof(LEGACY_MIGRATION_MARK)];
+  return complete && complete.size() == sizeof(mark) && complete.read(mark, sizeof(mark)) == sizeof(mark) &&
+         std::memcmp(mark, LEGACY_MIGRATION_MARK, sizeof(mark)) == 0;
+}
+
+bool readClippingRecord(HalFile& file, const uint8_t version, Clipping& clip) {
+  if (!serialization::tryReadPod(file, clip.spineIndex) || !serialization::tryReadPod(file, clip.startPage) ||
+      !serialization::tryReadPod(file, clip.endPage) || !serialization::tryReadPod(file, clip.pageCount) ||
+      !serialization::tryReadPod(file, clip.startWordIndex) || !serialization::tryReadPod(file, clip.endWordIndex) ||
+      !serialization::tryReadPod(file, clip.wordCount) || !serialization::tryReadPod(file, clip.paragraphIndex) ||
+      !serialization::tryReadPod(file, clip.timestamp)) return false;
+  if (version >= LAYOUT_VERSION && !serialization::tryReadPod(file, clip.layoutSignature)) return false;
+  if (version >= VERSION &&
+      (!serialization::tryReadPod(file, clip.startOffset) || !serialization::tryReadPod(file, clip.endOffset) ||
+       !serialization::tryReadPod(file, clip.syncRevision) || !serialization::tryReadPod(file, clip.pendingUpload) ||
+       file.read(reinterpret_cast<uint8_t*>(clip.id), sizeof(clip.id)) != sizeof(clip.id))) return false;
+  if (file.read(reinterpret_cast<uint8_t*>(clip.chapterTitle), sizeof(clip.chapterTitle)) !=
+      sizeof(clip.chapterTitle)) return false;
+  clip.id[sizeof(clip.id) - 1] = '\0';
+  clip.chapterTitle[sizeof(clip.chapterTitle) - 1] = '\0';
+  uint32_t textLength = 0;
+  if (version == LEGACY_VERSION) {
+    if (!serialization::tryReadPod(file, textLength)) return false;
+  } else {
+    if (!serialization::tryReadPod(file, clip.textLength) || clip.textLength > CLIPPING_TEXT_MAX) return false;
+    textLength = clip.textLength;
+  }
+  clip.textOffset = static_cast<uint32_t>(file.position());
+  clip.textLength = static_cast<uint16_t>(std::min<uint32_t>(textLength, CLIPPING_TEXT_MAX));
+  const int remaining = file.available();
+  return remaining >= 0 && textLength <= static_cast<uint32_t>(remaining) &&
+         (textLength == 0 || file.seekCur(textLength));
+}
 
 bool truncateDeletionTail(HalFile& journal) {
   const size_t size = journal.size();
@@ -32,11 +90,6 @@ bool truncateDeletionTail(HalFile& journal) {
     return false;
   }
   return true;
-}
-
-std::string storeFilePathForBook(const std::string& filePath, const std::string& bookType) {
-  return std::string(CLIPPINGS_DIR) + "/" + bookType + "_" + std::to_string(std::hash<std::string>{}(filePath)) +
-         ".bin";
 }
 
 void copyBounded(char* dst, const size_t dstSize, const char* src) {
@@ -60,14 +113,13 @@ bool copyBytes(HalFile& in, HalFile& out, uint16_t length) {
   }
   return true;
 }
-constexpr const char* STORE_SUFFIXES[] = {"", ".bak", ".tmp", ".deleted", ".migrate.bak"};
 enum class MovePhase { Check, Move, Rollback };
 
 bool moveStoreFiles(const std::string& from, const std::string& to, const MovePhase phase) {
-  const std::string source = storeFilePathForBook(from, "epub");
-  const std::string target = storeFilePathForBook(to, "epub");
+  const std::string source = ClippingStore::filePathForBook(from, "epub");
+  const std::string target = ClippingStore::filePathForBook(to, "epub");
   if (source == target) return true;
-  return std::all_of(std::begin(STORE_SUFFIXES), std::end(STORE_SUFFIXES), [&](const char* suffix) {
+  return std::all_of(ClippingStore::FILE_SUFFIXES.begin(), ClippingStore::FILE_SUFFIXES.end(), [&](const char* suffix) {
     const std::string oldPath = source + suffix;
     const std::string newPath = target + suffix;
     if (phase == MovePhase::Check) {
@@ -137,9 +189,76 @@ bool moveTreeStores(const std::string& from, const std::string& to, const MovePh
 ClippingStore ClippingStore::instance;
 
 bool ClippingStore::loadForBook(const std::string& filePath, const std::string& title, const std::string& author,
-                                const std::string& bookType) {
+                                const std::string& bookType, const LegacyAnchorResolver& resolveLegacyAnchor) {
+  return loadBook(filePath, title, author, bookType, &resolveLegacyAnchor);
+}
+
+bool ClippingStore::loadSavedBook(const SavedBook& book) {
+  return loadBook(book.path, book.title, "", "epub", nullptr);
+}
+
+std::vector<ClippingStore::SavedBook> ClippingStore::listSavedBooks() {
+  std::vector<SavedBook> books;
+  std::vector<SavedBook> moved;
+  auto directory = Storage.open(DIRECTORY);
+  if (!directory || !directory.isDirectory()) return books;
+  const auto storeName = [](const std::string& path) {
+    return filePathForBook(path, "epub").substr(sizeof(DIRECTORY));
+  };
+  constexpr size_t maxBooks = INT16_MAX;
+  while (books.size() + moved.size() < maxBooks) {
+    auto entry = directory.openNextFile();
+    if (!entry) break;
+    char name[64]{};
+    if (entry.isDirectory() || !entry.getName(name, sizeof(name))) continue;
+    const std::string_view filename(name);
+    if (!filename.starts_with("epub_") || !filename.ends_with(".bin")) continue;
+    uint8_t version = 0;
+    uint16_t count = 0;
+    std::string title, author, path;
+    if (!readClippingHeader(entry, version, count, title, author, path) || version != VERSION ||
+        !count || count > CLIPPING_MAX_PER_BOOK || !FsHelpers::hasEpubExtension(std::string_view(path))) continue;
+    if (storeName(path) == filename && Storage.exists(path.c_str())) {
+      books.push_back({std::move(path), std::move(title)});
+    } else {
+      moved.push_back({std::string(filename), std::move(title)});
+    }
+  }
+  directory.close();
+
+  // BookPathMove renames the store with the new path's hash without rewriting
+  // its header. Resolve archived books by that hash, including suffixed names.
+  if (!moved.empty()) {
+    std::sort(moved.begin(), moved.end(), [](const SavedBook& a, const SavedBook& b) { return a.path < b.path; });
+    auto read = Storage.open("/read");
+    if (read && read.isDirectory()) {
+      while (auto entry = read.openNextFile()) {
+        char name[512]{};
+        if (entry.isDirectory() || !entry.getName(name, sizeof(name)) ||
+            !FsHelpers::hasEpubExtension(std::string_view(name))) continue;
+        auto path = std::string("/read/") + name;
+        const auto key = storeName(path);
+        auto match = std::lower_bound(moved.begin(), moved.end(), key,
+                                      [](const SavedBook& book, const std::string& key) { return book.path < key; });
+        if (match != moved.end() && match->path == key) books.push_back({std::move(path), std::move(match->title)});
+      }
+    }
+  }
+
+  for (auto& book : books) {
+    if (book.title.empty()) book.title = book.path.substr(book.path.find_last_of('/') + 1);
+  }
+  std::sort(books.begin(), books.end(), [](const SavedBook& a, const SavedBook& b) {
+    return a.title != b.title ? a.title < b.title : a.path < b.path;
+  });
+  return books;
+}
+
+bool ClippingStore::loadBook(const std::string& filePath, const std::string& title, const std::string& author,
+                             const std::string& bookType, const LegacyAnchorResolver* resolveLegacyAnchor) {
   dirty = false;
   loaded = false;
+  legacyImported = false;
   for (auto& block : clippingBlocks) block.reset();
   clippingSize = clippingCapacity = 0;
   storeFilePath.clear();
@@ -152,21 +271,19 @@ bool ClippingStore::loadForBook(const std::string& filePath, const std::string& 
   bookTitle = title;
   bookAuthor = author;
 
-  storeFilePath = storeFilePathForBook(filePath, bookType);
+  storeFilePath = filePathForBook(filePath, bookType);
   const std::string backup = storeFilePath + ".bak";
   if (!Storage.exists(storeFilePath.c_str()) && Storage.exists(backup.c_str()) &&
       !Storage.rename(backup.c_str(), storeFilePath.c_str())) {
     LOG_ERR("CLIP", "Failed to recover clipping backup");
     return false;
   }
-  if (!Storage.exists(storeFilePath.c_str())) {
-    loaded = true;
-    return true;
-  }
-  loaded = readFromFile();
+  loaded = !Storage.exists(storeFilePath.c_str()) || readFromFile();
   if (!loaded) {
     for (auto& block : clippingBlocks) block.reset();
     clippingSize = clippingCapacity = 0;
+  } else if (resolveLegacyAnchor && !legacyImported && !importLegacyClippings(*resolveLegacyAnchor)) {
+    LOG_ERR("CLIP", "Legacy clipping import deferred; existing excerpts remain available");
   }
   return loaded;
 }
@@ -181,6 +298,7 @@ void ClippingStore::unload() {
   bookAuthor.clear();
   storeFilePath.clear();
   dirty = false;
+  legacyImported = false;
 }
 
 ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, const uint16_t startPage,
@@ -431,29 +549,151 @@ bool ClippingStore::reserveClippings(const size_t count) {
   return true;
 }
 
-bool ClippingStore::readFromFile() {
-  const auto& path = storeFilePath;
-  clippingSize = 0;
-  HalFile f;
-  if (!Storage.openFileForRead("CLIP", path, f)) {
+std::string ClippingStore::legacyReadSource(const std::string& path, const std::string& title,
+                                             const std::string& author) {
+  constexpr std::string_view read = "/read/";
+  if (path.size() <= read.size() || path.find('/', read.size()) != std::string::npos ||
+      title.empty() || author.empty()) return {};
+  for (size_t i = 0; i < read.size(); ++i) {
+    const char c = path[i];
+    if ((c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c) != read[i]) return {};
+  }
+  if (!legacyMigrationCompleted()) return {};
+  auto directory = Storage.open(LEGACY_CLIPPINGS_DIR);
+  if (!directory || !directory.isDirectory()) return {};
+  std::string source;
+  while (auto entry = directory.openNextFile()) {
+    char name[32]{};
+    if (entry.isDirectory() || !entry.getName(name, sizeof(name))) continue;
+    uint8_t version = 0;
+    uint16_t count = 0;
+    std::string archivedTitle, archivedAuthor, archivedPath;
+    if (!readClippingHeader(entry, version, count, archivedTitle, archivedAuthor, archivedPath) ||
+        version != LEGACY_VERSION || count == 0 || count > LEGACY_CLIPPINGS_PER_BOOK ||
+        archivedTitle != title || archivedAuthor != author || legacyClippingName(archivedPath) != name) continue;
+    entry.close();
+    if (!BookPathMove::matchesLegacyReadMove(archivedPath, path)) continue;
+    if (!source.empty() && source != archivedPath) return {};
+    source = std::move(archivedPath);
+  }
+  directory.close();
+  if (source.empty()) return {};
+  const auto target = BookPathMove::legacyReadDestination(source);
+  return target == path || (!target.empty() && BookPathMove::matchesLegacyReadMove(target, path)) ? source : "";
+}
+
+bool ClippingStore::importLegacyClippings(const LegacyAnchorResolver& resolveAnchor) {
+  std::string originalPath = bookFilePath;
+  std::string sourcePath = LEGACY_CLIPPINGS_DIR + legacyClippingName(originalPath);
+  if (!Storage.exists(sourcePath.c_str())) {
+    if (!resolveAnchor) return true;
+    originalPath = legacyReadSource(bookFilePath, bookTitle, bookAuthor);
+    if (originalPath.empty()) return true;
+    sourcePath = LEGACY_CLIPPINGS_DIR + legacyClippingName(originalPath);
+  } else if (!legacyMigrationCompleted()) {
+    return true;
+  }
+  const bool relocated = originalPath != bookFilePath;
+
+  HalFile archive;
+  uint8_t version = 0;
+  uint16_t count = 0;
+  {
+    std::string title, author, path;
+    if (!Storage.openFileForRead("CLIP", sourcePath, archive) ||
+        !readClippingHeader(archive, version, count, title, author, path) ||
+        version != LEGACY_VERSION || count > LEGACY_CLIPPINGS_PER_BOOK || path != originalPath) return false;
+  }
+
+  const size_t existingCount = clippingSize;
+  HalFile existing;
+  if (existingCount && !Storage.openFileForRead("CLIP", storeFilePath, existing)) return false;
+  auto selectedText = resolveAnchor ? makeUniqueNoThrow<char[]>(LEGACY_CLIPPING_TEXT_MAX + 1) : nullptr;
+  std::bitset<CLIPPING_MAX_PER_BOOK> matched;
+  bool relocationProven = !relocated;
+  const auto merge = [&] {
+    for (uint16_t i = 0; i < count; ++i) {
+      Clipping archived;
+      if (!readClippingRecord(archive, version, archived)) return false;
+      const auto nextRecord = archive.position();
+      bool duplicate = false;
+      for (size_t j = 0; j < existingCount; ++j) {
+        const auto& active = clippingRef(j);
+        if (matched[j] || active.spineIndex != archived.spineIndex || active.textLength != archived.textLength) continue;
+
+        // Pair occurrences one-to-one, keeping repeated excerpts in the source.
+        if (!existing.seek(active.textOffset) || !archive.seek(archived.textOffset)) return false;
+        uint8_t current[64], old[64];
+        size_t remaining = archived.textLength;
+        while (remaining > 0) {
+          const size_t chunk = std::min(remaining, sizeof(current));
+          if (existing.read(current, chunk) != static_cast<int>(chunk) ||
+              archive.read(old, chunk) != static_cast<int>(chunk)) return false;
+          if (std::memcmp(current, old, chunk) != 0) break;
+          remaining -= chunk;
+        }
+        if (remaining == 0) {
+          matched[j] = true;
+          duplicate = true;
+          relocationProven |= archived.textLength > 0;
+          break;
+        }
+      }
+      if (!duplicate && selectedText && archived.textLength > 0 && archived.textLength <= LEGACY_CLIPPING_TEXT_MAX) {
+        if (!archive.seek(archived.textOffset) ||
+            archive.read(selectedText.get(), archived.textLength) != archived.textLength)
+          return false;
+        selectedText[archived.textLength] = '\0';
+        if (!std::memchr(selectedText.get(), '\0', archived.textLength)) {
+          resolveAnchor(archived, selectedText.get());
+          relocationProven |= archived.startOffset < archived.endOffset && archived.endOffset != UINT32_MAX;
+        }
+      }
+      if (!archive.seek(nextRecord)) return false;
+      if (duplicate) continue;
+      if (!reserveClippings(clippingSize + 1)) return false;
+
+      // Old page/word ordinals are metadata only. Navigation requires an
+      // independently resolved source range in the current EPUB.
+      clippingRef(clippingSize++) = archived;
+    }
+    return archive.available() == 0;
+  };
+  if (!merge()) {
+    clippingSize = existingCount;
     return false;
   }
+  // A retired path can point at a different edition with identical metadata.
+  // Require retained text evidence before attaching that archive to this EPUB.
+  if (!relocationProven) {
+    clippingSize = existingCount;
+    return true;
+  }
+  if (existing) existing.close();
+  legacyImported = true;
+  if (!writeToFile(nullptr, SIZE_MAX, &archive, existingCount)) {
+    legacyImported = false;
+    clippingSize = existingCount;
+    return false;
+  }
+  LOG_INF("CLIP", "Imported %u legacy excerpts", static_cast<unsigned>(clippingSize - existingCount));
+  return true;
+}
+
+bool ClippingStore::readFromFile() {
+  clippingSize = 0;
+  HalFile file;
+  if (!Storage.openFileForRead("CLIP", storeFilePath, file)) return false;
 
   uint8_t version = 0;
   uint16_t count = 0;
-  std::string title;
-  std::string author;
-  std::string storedPath;
-  if (!serialization::tryReadPod(f, version) || (version < LEGACY_VERSION || version > VERSION) ||
-      !serialization::tryReadPod(f, count) || !serialization::tryReadString(f, title, HEADER_STRING_MAX) ||
-      !serialization::tryReadString(f, author, HEADER_STRING_MAX) ||
-      !serialization::tryReadString(f, storedPath, HEADER_STRING_MAX)) {
-    LOG_ERR("CLIP", "Failed to read clipping header: %s", path.c_str());
+  std::string title, author, storedPath;
+  if (!readClippingHeader(file, version, count, title, author, storedPath)) {
+    LOG_ERR("CLIP", "Failed to read clipping header: %s", storeFilePath.c_str());
     return false;
   }
-
   if (count > CLIPPING_MAX_PER_BOOK) {
-    LOG_ERR("CLIP", "Clipping count %u exceeds max, file may be corrupt: %s", count, path.c_str());
+    LOG_ERR("CLIP", "Clipping count %u exceeds max, file may be corrupt: %s", count, storeFilePath.c_str());
     return false;
   }
 
@@ -462,67 +702,22 @@ bool ClippingStore::readFromFile() {
   if (!reserveClippings(count)) return false;
   for (uint16_t i = 0; i < count; ++i) {
     Clipping clipping;
-    if (!serialization::tryReadPod(f, clipping.spineIndex) || !serialization::tryReadPod(f, clipping.startPage) ||
-        !serialization::tryReadPod(f, clipping.endPage) || !serialization::tryReadPod(f, clipping.pageCount) ||
-        !serialization::tryReadPod(f, clipping.startWordIndex) ||
-        !serialization::tryReadPod(f, clipping.endWordIndex) || !serialization::tryReadPod(f, clipping.wordCount) ||
-        !serialization::tryReadPod(f, clipping.paragraphIndex) || !serialization::tryReadPod(f, clipping.timestamp)) {
-      LOG_ERR("CLIP", "Clipping file truncated at record %u: %s", i, path.c_str());
+    if (!readClippingRecord(file, version, clipping)) {
+      LOG_ERR("CLIP", "Clipping file truncated or invalid at record %u: %s", i, storeFilePath.c_str());
       return false;
-    }
-    if (version >= LAYOUT_VERSION && !serialization::tryReadPod(f, clipping.layoutSignature)) {
-      LOG_ERR("CLIP", "Clipping file truncated at layout signature, record %u: %s", i, path.c_str());
-      return false;
-    }
-    if (version >= VERSION &&
-        (!serialization::tryReadPod(f, clipping.startOffset) || !serialization::tryReadPod(f, clipping.endOffset) ||
-         !serialization::tryReadPod(f, clipping.syncRevision) ||
-         !serialization::tryReadPod(f, clipping.pendingUpload) ||
-         f.read(reinterpret_cast<uint8_t*>(clipping.id), sizeof(clipping.id)) != sizeof(clipping.id))) {
-      LOG_ERR("CLIP", "Truncated clipping sync metadata");
-      return false;
-    }
-    clipping.id[sizeof(clipping.id) - 1] = '\0';
-    if (f.read(reinterpret_cast<uint8_t*>(clipping.chapterTitle), sizeof(clipping.chapterTitle)) !=
-        sizeof(clipping.chapterTitle)) {
-      LOG_ERR("CLIP", "Clipping file truncated at chapter title, record %u: %s", i, path.c_str());
-      return false;
-    }
-    clipping.chapterTitle[sizeof(clipping.chapterTitle) - 1] = '\0';
-    if (version == LEGACY_VERSION) {
-      uint32_t textLen = 0;
-      if (!serialization::tryReadPod(f, textLen)) {
-        LOG_ERR("CLIP", "Clipping file truncated at text length, record %u: %s", i, path.c_str());
-        return false;
-      }
-      clipping.textOffset = static_cast<uint32_t>(f.position());
-      clipping.textLength = static_cast<uint16_t>(std::min<uint32_t>(textLen, CLIPPING_TEXT_MAX));
-      if (textLen > static_cast<uint32_t>(f.available()) || (textLen > 0 && !f.seekCur(textLen))) {
-        LOG_ERR("CLIP", "Clipping file truncated at text, record %u: %s", i, path.c_str());
-        return false;
-      }
-    } else {
-      if (!serialization::tryReadPod(f, clipping.textLength)) {
-        LOG_ERR("CLIP", "Clipping file truncated at text length, record %u: %s", i, path.c_str());
-        return false;
-      }
-      if (clipping.textLength > CLIPPING_TEXT_MAX) {
-        LOG_ERR("CLIP", "Clipping text length %u exceeds max, record %u: %s", clipping.textLength, i, path.c_str());
-        return false;
-      }
-      clipping.textOffset = static_cast<uint32_t>(f.position());
-      if (clipping.textLength > f.available() || (clipping.textLength > 0 && !f.seekCur(clipping.textLength))) {
-        LOG_ERR("CLIP", "Clipping file truncated at text, record %u: %s", i, path.c_str());
-        return false;
-      }
     }
     clippingRef(clippingSize++) = clipping;
   }
 
+  uint8_t receipt[sizeof(LEGACY_IMPORT_RECEIPT)];
+  legacyImported = version == VERSION && file.available() == static_cast<int>(sizeof(receipt)) &&
+                   file.read(receipt, sizeof(receipt)) == sizeof(receipt) &&
+                   std::memcmp(receipt, LEGACY_IMPORT_RECEIPT, sizeof(receipt)) == 0;
   return true;
 }
 
-bool ClippingStore::writeToFile(const std::string* replacementText, const size_t replacementIndex) {
+bool ClippingStore::writeToFile(const std::string* replacementText, const size_t replacementIndex,
+                                HalFile* legacySource, const size_t legacyStart) {
   if (!loaded || storeFilePath.empty() || bookTitle.size() > HEADER_STRING_MAX ||
       bookAuthor.size() > HEADER_STRING_MAX || bookFilePath.size() > HEADER_STRING_MAX ||
       clippingSize > CLIPPING_MAX_PER_BOOK || (replacementText && replacementText->size() > CLIPPING_TEXT_MAX)) {
@@ -536,7 +731,7 @@ bool ClippingStore::writeToFile(const std::string* replacementText, const size_t
     return false;
   }
   Storage.mkdir("/.crosspoint");
-  Storage.mkdir(CLIPPINGS_DIR);
+  Storage.mkdir(DIRECTORY);
 
   const std::string tmpPath = storeFilePath + ".tmp";
   const std::string backupPath = storeFilePath + ".bak";
@@ -614,7 +809,8 @@ bool ClippingStore::writeToFile(const std::string* replacementText, const size_t
     if (textLen > 0 && useReplacement) {
       wroteText = f.write(reinterpret_cast<const uint8_t*>(replacementText->data()), textLen) == textLen;
     } else if (textLen > 0) {
-      wroteText = source && source.seek(clipping.textOffset) && copyBytes(source, f, textLen);
+      auto& textSource = legacySource && i >= legacyStart ? *legacySource : source;
+      wroteText = textSource && textSource.seek(clipping.textOffset) && copyBytes(textSource, f, textLen);
     }
     if (!wroteText) {
       LOG_ERR("CLIP", "Failed to write clipping text %u: %s", i, tmpPath.c_str());
@@ -626,9 +822,21 @@ bool ClippingStore::writeToFile(const std::string* replacementText, const size_t
     newTextOffsets[i] = newTextOffset;
   }
 
+  if (legacyImported && f.write(LEGACY_IMPORT_RECEIPT, sizeof(LEGACY_IMPORT_RECEIPT)) != sizeof(LEGACY_IMPORT_RECEIPT)) {
+    LOG_ERR("CLIP", "Failed to write legacy clipping import receipt");
+    f.close();
+    if (source) source.close();
+    Storage.remove(tmpPath.c_str());
+    return false;
+  }
   f.flush();
-  f.close();
+  const bool closed = f.close();
   if (source) source.close();
+  if (!closed) {
+    LOG_ERR("CLIP", "Failed to close clipping temp file");
+    Storage.remove(tmpPath.c_str());
+    return false;
+  }
 
   if (hasDestination && !Storage.rename(storeFilePath.c_str(), backupPath.c_str())) {
     LOG_ERR("CLIP", "Failed to back up clipping file: %s", storeFilePath.c_str());
@@ -651,9 +859,9 @@ bool ClippingStore::writeToFile(const std::string* replacementText, const size_t
 }
 
 bool ClippingStore::deleteForFilePath(const std::string& filePath, const std::string& bookType) {
-  const std::string path = storeFilePathForBook(filePath, bookType);
+  const std::string path = filePathForBook(filePath, bookType);
   bool ok = true;
-  for (const char* suffix : STORE_SUFFIXES) {
+  for (const char* suffix : FILE_SUFFIXES) {
     const std::string sidecar = path + suffix;
     if (Storage.exists(sidecar.c_str()) && !Storage.remove(sidecar.c_str())) {
       LOG_ERR("CLIP", "Failed deleting clipping state: %s", sidecar.c_str());

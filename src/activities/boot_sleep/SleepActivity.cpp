@@ -13,6 +13,12 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Memory.h>
+
+#include "DashboardBookStats.h"
+#include "util/WakeRefreshTrace.h"
+#if defined(YACP_PERSONAL_GO)
+#include <GoPersonal.h>
+#endif
 #include <PNGdec.h>
 #include <Xtc.h>
 
@@ -26,11 +32,16 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "RecentBooksStore.h"
+#include "activities/reader/BookReadingStats.h"
+#include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "images/Logo120.h"
-#include "images/MoonIcon.h"
+#include "images/YacpLogo120.generated.h"
+#include "util/BookGallery.h"
+#include "util/BookProgress.h"
+#include "util/SleepImageCache.h"
 
 namespace {
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
@@ -57,14 +68,43 @@ HalDisplay::GrayscaleMode sleepGrayscaleMode(const GfxRenderer& renderer) {
              : HalDisplay::GrayscaleMode::Absolute;
 }
 
-// SSD absolute images use the new thresholds; other panels retain legacy tuning.
-bool useOriginalCoverThresholds(const GfxRenderer& renderer) {
-  return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-         display.getController() == HalDisplay::Controller::SSD1677 &&
-         SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
+bool sleepUsesNativeThresholds(const GfxRenderer& renderer) {
+  return SETTINGS.sleepScreenCoverFilter == CrossPointSettings::ADAPTIVE_GRAYSCALE ||
+         (renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
+          display.getController() == HalDisplay::Controller::SSD1677 &&
+          SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER);
 }
 
-// Kept separate from normal custom sleep sources so alpha-overlay art does not mix with full-screen wallpapers.
+bool renderCachedSleepImage(SleepImageCache& cache, GfxRenderer& renderer) {
+  auto* frame = renderer.getFrameBuffer();
+  const auto size = renderer.getBufferSize();
+  if (!frame || !cache.validate(frame, size) || !cache.readPlane(0, frame, size)) return false;
+  const auto mode = sleepGrayscaleMode(renderer);
+  if (renderer.grayscaleCapabilities(mode).supported()) {
+    if (!renderer.displayGrayscaleBase(mode)) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      return false;
+    }
+  } else {
+    renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+  }
+  for (uint8_t plane = 1; plane < 3; ++plane) {
+    if (!cache.readPlane(plane, frame, size)) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      return false;
+    }
+    if (plane == 1)
+      renderer.copyGrayscaleLsbBuffers();
+    else
+      renderer.copyGrayscaleMsbBuffers();
+  }
+  renderer.displayGrayBuffer();
+  renderer.setRenderMode(GfxRenderer::BW);
+  LOG_INF("SLP", "Rendered verified sleep image cache");
+  return true;
+}
+
+// Kept separate from /sleep.bmp and /.sleep so alpha-overlay art does not mix with full-screen wallpapers.
 constexpr char TRANSPARENT_SLEEP_ROOT_BMP[] = "/sleep-overlay.bmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_PNG[] = "/sleep-overlay.png";
 constexpr char TRANSPARENT_SLEEP_DIR[] = "/.sleep-overlay";
@@ -730,18 +770,28 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 
 }  // namespace
 
+bool SleepActivity::usesQuickResume(bool fromTimeout) {
+  return SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
+         (fromTimeout &&
+          SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT);
+}
+
+bool SleepActivity::showPreparationPopup(GfxRenderer& renderer) {
+  return renderer.getFrameBuffer() && drawSleepPopupPreservingFrame(renderer);
+}
+
 void SleepActivity::onEnter() {
   Activity::onEnter();
+#if defined(YACP_PERSONAL_GO)
+  if (GoDgs::renderGoSleep(renderer)) return;
+#endif
 
-  const bool renderQuickResume =
-      SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
-      (fromTimeout &&
-       SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT);
-
-  if (renderQuickResume) {
+  if (usesQuickResume(fromTimeout)) {
+    wake_refresh_trace::event("sleep.image.moon");
     // Quick Resume keeps the current frame as-is, so the driver's inversion
     // state stays too: a night-mode page sleeps in night polarity, and the
     // moon icon inverts with it at transfer like any other draw.
+    if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, readerOrientation);
     return renderLastScreenSleepScreen();
   }
 
@@ -761,9 +811,9 @@ void SleepActivity::onEnter() {
     // polarity after the display driver returns to normal.
     if (frameWasInverted) renderer.invertScreen();
     if (APP_STATE.lastSleepFromReader) {
-      ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+      ReaderUtils::applyOrientation(renderer, readerOrientation);
     }
-    drawSleepPopupPreservingFrame(renderer);
+    if (!popupAlreadyShown) drawSleepPopupPreservingFrame(renderer);
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     }
@@ -775,23 +825,26 @@ void SleepActivity::onEnter() {
   }
 
   // Show popup with reader orientation only when going to sleep from reader
-  if (APP_STATE.lastSleepFromReader) {
-    ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-  } else {
+  if (!popupAlreadyShown) {
+    if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, readerOrientation);
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
   }
+  if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
   switch (SETTINGS.sleepScreen) {
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD_SLEEP):
+      return renderDashboardSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
       return renderBlankSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM):
+      if (renderBookGallerySleepScreen()) return;
       return renderCustomSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::COVER):
+      if (renderBookGallerySleepScreen()) return;
       return renderCoverSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM):
       if (APP_STATE.lastSleepFromReader) {
+        if (renderBookGallerySleepScreen()) return;
         return renderCoverSleepScreen();
       } else {
         return renderCustomSleepScreen();
@@ -801,65 +854,38 @@ void SleepActivity::onEnter() {
   }
 }
 
-bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
-  HalFile file;
-  if (!Storage.openFileForRead("SLP", path, file)) return false;
-  Bitmap source(file);
-  if (source.parseHeaders() != BmpReaderError::Ok) return false;
-  LOG_DBG("SLP", "Loading: %s", path.c_str());
-
-  const bool thresholds = useOriginalCoverThresholds(renderer);
-  const bool screenReady = source.getWidth() == renderer.getScreenWidth() &&
-                           source.getHeight() == renderer.getScreenHeight() && source.hasNativePalette();
-  if (screenReady) {
-    renderBitmapSleepScreen(source);
-    return true;
+bool SleepActivity::renderBookGallerySleepScreen() const {
+  if (!APP_STATE.lastSleepFromReader || APP_STATE.openEpubPath.empty()) return false;
+  struct ImagePath {
+    char value[BookGallery::IMAGE_PATH_CAPACITY];
+  };
+  // This path can exceed the small task-stack budget. Keep its single fallible
+  // allocation only for this sleep transition, outside the reading path.
+  auto path = makeUniqueNoThrow<ImagePath>();
+  if (!path) {
+    LOG_ERR("SLP", "OOM: book gallery path");
+    return false;
   }
-
-  // Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
-  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
-  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
-  const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
-                          '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
-                          (source.hasNativePalette() ? "|n" : "");
-  const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
-  if (!Storage.exists(cachePath.c_str())) {
-    const std::string tmpPath = cachePath + ".tmp";
-    HalFile out;
-    bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
-              BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
-    if (out.isOpen()) ok = out.close() && ok;
-    ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
-    if (!ok) Storage.remove(tmpPath.c_str());
-  }
-  HalFile cached;
-  if (Storage.openFileForRead("SLP", cachePath, cached)) {
-    Bitmap bitmap(cached);
-    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-      renderBitmapSleepScreen(bitmap);
-      return true;
-    }
-    cached.close();
-    Storage.remove(cachePath.c_str());
-  }
-  LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
-
-  Bitmap bitmap(file, true, thresholds);
-  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
-  renderBitmapSleepScreen(bitmap);
+  if (!BookGallery::selectSleepImage(APP_STATE.openEpubPath, path->value)) return false;
+  releaseSdFontCachesForDecode(renderer);
+  LOG_INF("SLP", "Rendering book gallery sleep image: %s", path->value);
+  if (!renderBitmapSleepPath(path->value)) return false;
+  BookGallery::rememberSleepImage(path->value);
   return true;
 }
 
 void SleepActivity::renderCustomSleepScreen() const {
-  // /sleep.bmp on the SD root takes priority over both custom sleep directories.
-  if (renderCustomSleepBmp("/sleep.bmp")) return;
+  // Look for sleep.bmp on the root of the sd card to determine if we should
+  // render a custom sleep screen instead of the default.
+  // This takes priority over the /sleep folder.
+  if (renderBitmapSleepPath("/sleep.bmp")) return;
 
   std::string selectedPath;
   selectRandomSleepFile("/.sleep", "/sleep", SleepRecentKind::Standard, selectedPath);
+
   if (!selectedPath.empty()) {
     delay(100);
-    if (renderCustomSleepBmp(selectedPath)) return;
+    if (renderBitmapSleepPath(selectedPath.c_str())) return;
   }
 
   renderDefaultSleepScreen();
@@ -878,8 +904,8 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
-  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
+  renderer.drawImage(YacpLogo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
+  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_YACP), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
 
   // Make sleep screen dark unless light is selected in settings
@@ -890,7 +916,60 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.displayBuffer(kSleepClean);
 }
 
-void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool preserveBackground) const {
+bool SleepActivity::renderBitmapSleepPath(const char* path) const {
+  HalFile file;
+  if (!Storage.openFileForRead("SLP", path, file)) return false;
+  Bitmap bitmap(file, true, sleepUsesNativeThresholds(renderer));
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) {
+    LOG_ERR("SLP", "Invalid sleep BMP: %s", path);
+    file.close();
+    return false;
+  }
+  LOG_DBG("SLP", "Loading: %s", path);
+  std::unique_ptr<SleepImageCache> cache;
+  if (bitmap.hasGreyscale() && (SETTINGS.sleepScreenCoverFilter == CrossPointSettings::ADAPTIVE_GRAYSCALE ||
+                                SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER)) {
+    // Optional 115-byte state lives only across this sleep render, keeping nested decoder
+    // stacks small. No extra framebuffer, task or page-turn allocation is introduced.
+    cache = makeUniqueNoThrow<SleepImageCache>();
+    if (!cache) {
+      LOG_ERR("SLP", "OOM: sleep cache state; decoding normally");
+    } else {
+      if (!file.close()) {
+        LOG_ERR("SLP", "Could not close source BMP");
+        return false;
+      }
+      auto mode = sleepGrayscaleMode(renderer);
+      if (!renderer.grayscaleCapabilities(mode).supported()) mode = HalDisplay::GrayscaleMode::Overlay;
+      const SleepImageCache::Spec spec{static_cast<uint16_t>(renderer.getScreenWidth()),
+                                       static_cast<uint16_t>(renderer.getScreenHeight()),
+                                       static_cast<uint32_t>(renderer.getBufferSize()),
+                                       static_cast<uint8_t>(display.getController()),
+                                       static_cast<uint8_t>(mode),
+                                       static_cast<uint8_t>(renderer.getOrientation()),
+                                       SETTINGS.sleepScreenCoverFilter,
+                                       SETTINGS.sleepScreenCoverMode,
+                                       SETTINGS.fadingFix};
+      if (!cache->prepare(path, spec, renderer.getFrameBuffer(), renderer.getBufferSize())) cache.reset();
+      if (cache && renderCachedSleepImage(*cache, renderer)) {
+        renderedBitmap = SleepBitmapRender::Grayscale;
+        wake_refresh_trace::event("sleep.image.cached_gray");
+        return true;
+      }
+      if (!Storage.openFileForRead("SLP", path, file)) return false;
+      if (bitmap.rewindToData() != BmpReaderError::Ok) {
+        file.close();
+        return false;
+      }
+    }
+  }
+  renderBitmapSleepScreen(bitmap, false, cache.get(), &file, path);
+  if (file) file.close();
+  return true;
+}
+
+void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool preserveBackground, SleepImageCache* cache,
+                                            HalFile* source, const char* sourcePath) const {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
   const auto placement = calculateBitmapPlacement(bitmap.getWidth(), bitmap.getHeight(), renderer);
@@ -909,9 +988,30 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     renderer.clearScreen();
   }
 
-  const bool hasGreyscale = (bitmap.hasGreyscale() || (preserveBackground && overlayGrayCover)) &&
-                            (preserveBackground || SETTINGS.sleepScreenCoverFilter ==
-                                                       CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
+  const bool adaptive = SETTINGS.sleepScreenCoverFilter == CrossPointSettings::ADAPTIVE_GRAYSCALE;
+  if (adaptive && !bitmap.analyzeAdaptiveToneMapping()) {
+    LOG_ERR("SLP", "Adaptive analysis failed; using ordinary bitmap decoding");
+    cache = nullptr;  // A transient analysis failure must not freeze the fallback image in the cache.
+    if (bitmap.rewindToData() != BmpReaderError::Ok) return;
+  }
+  const bool hasGreyscale =
+      (bitmap.hasGreyscale() || (preserveBackground && overlayGrayCover)) &&
+      (adaptive || preserveBackground ||
+       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
+
+  wake_refresh_trace::event("sleep.image.bitmap", hasGreyscale, preserveBackground, adaptive);
+  const auto cacheFrame = [&](const bool reopenSource) {
+    if (!cache) return true;
+    // The renderer borrows Bitmap's existing HalFile; cache I/O never overlaps it.
+    if (!source || !sourcePath || !source->close()) {
+      LOG_ERR("SLP", "Could not close source for sleep cache");
+      cache = nullptr;
+      return false;
+    }
+    if (!cache->appendPlane(renderer.getFrameBuffer(), renderer.getBufferSize())) cache = nullptr;
+    if (reopenSource && !Storage.openFileForRead("SLP", sourcePath, *source)) return false;
+    return true;
+  };
 
   if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY, preserveBackground)) {
     renderer.displayBuffer(kSleepClean);
@@ -923,13 +1023,19 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     renderer.invertScreen();
   }
 
-  // Cover + Transparent: the B/W cover is the overlay's background; the overlay renderers redraw its gray planes.
+  // The cover stays live while the overlay is decoded and, for absolute
+  // grayscale, is redrawn underneath each plane.
   if (overlayCover == &bitmap) {
     if (hasGreyscale && renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported()) {
       overlayGrayCover = &bitmap;
     }
     renderTransparentCustomSleepScreen();
     overlayGrayCover = nullptr;
+    return;
+  }
+
+  if (hasGreyscale && !cacheFrame(true)) {
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
     return;
   }
 
@@ -954,6 +1060,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
   } else {
     renderer.displayBuffer(kSleepClean);
+    if (!preserveBackground) renderedBitmap = SleepBitmapRender::Monochrome;
   }
 
   if (hasGreyscale) {
@@ -976,15 +1083,21 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
         ready = false;
         break;
       }
+      if (!cacheFrame(plane == GfxRenderer::GRAYSCALE_LSB)) {
+        ready = false;
+        break;
+      }
       if (plane == GfxRenderer::GRAYSCALE_LSB)
         renderer.copyGrayscaleLsbBuffers();
       else
         renderer.copyGrayscaleMsbBuffers();
     }
-    if (ready)
+    if (ready) {
       renderer.displayGrayBuffer();
-    else
+      if (!preserveBackground) renderedBitmap = SleepBitmapRender::Grayscale;
+    } else {
       LOG_ERR("SLP", "Incomplete grayscale image; keeping the current display");
+    }
     renderer.setRenderMode(GfxRenderer::BW);
   }
 }
@@ -1090,6 +1203,150 @@ void SleepActivity::renderTransparentCustomSleepScreen() const {
   renderDefaultSleepScreen();
 }
 
+void SleepActivity::renderDashboardSleepScreen() const {
+  const auto& path = APP_STATE.openEpubPath;
+  if (path.empty()) return renderDefaultSleepScreen();
+
+  constexpr int coverHeight = 160;
+  std::string title;
+  std::string chapter;
+  std::string coverPath;
+  std::string cachePath;
+  int progress = -1;
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    // The metadata object lives only while resolving the book and its cached cover.
+    auto epub = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
+    if (!epub || !epub->load(false, true)) return renderDefaultSleepScreen();
+    title = epub->getTitle();
+    chapter = epub->getAuthor();
+    cachePath = epub->getCachePath();
+    int spine = -1;
+    progress = loadBookProgress(*epub, true, &spine);
+    const int toc = spine >= 0 ? epub->getTocIndexForSpineIndex(spine) : -1;
+    if (toc >= 0) chapter = epub->getTocItem(toc).title;
+    coverPath = epub->getThumbBmpPath(coverHeight);
+    if (!Storage.exists(coverPath.c_str())) {
+      releaseSdFontCachesForDecode(renderer);
+      if (!epub->generateThumbBmp(coverHeight)) coverPath.clear();
+    }
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
+    if (!xtc || !xtc->load()) return renderDefaultSleepScreen();
+    const auto& books = RECENT_BOOKS.getBooks();
+    const auto book =
+        std::find_if(books.begin(), books.end(), [&path](const RecentBook& item) { return item.path == path; });
+    if (book != books.end()) {
+      title = book->title;
+      chapter = book->author;
+    }
+    cachePath = xtc->getCachePath();
+    progress = loadBookProgress(*xtc);
+    coverPath = xtc->getThumbBmpPath(coverHeight);
+    if (!Storage.exists(coverPath.c_str()) && !xtc->generateThumbBmp(coverHeight)) coverPath.clear();
+  } else {
+    return renderDefaultSleepScreen();
+  }
+  if (title.empty()) title = path.substr(path.find_last_of('/') + 1);
+
+  renderer.clearScreen();
+  constexpr int margin = 24;
+  const int width = renderer.getScreenWidth();
+  const bool x3Stats = gpio.deviceIsX3() && SETTINGS.trackReadingStats != 0;
+  const int contentY = (renderer.getScreenHeight() - (x3Stats ? 448 : 316)) / 2;
+  const int coverWidth = width / 3 - margin;
+  bool coverDrawn = false;
+  if (!coverPath.empty()) {
+    HalFile file;
+    if (Storage.openFileForRead("SLP", coverPath, file)) {
+      Bitmap bitmap(file);
+      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+        coverDrawn = renderer.drawBitmap(bitmap, margin, contentY, coverWidth, coverHeight);
+        if (!coverDrawn) renderer.clearScreen();
+      }
+    }
+  }
+
+  const int x = coverDrawn ? width / 3 + 8 : margin;
+  const int textWidth = width - x - margin;
+  const auto draw = [&](int font, int y, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+    renderer.drawText(font, x, y, renderer.truncatedText(font, text, textWidth, style).c_str(), true, style);
+  };
+  draw(UI_12_FONT_ID, contentY, title.c_str(), EpdFontFamily::BOLD);
+  draw(UI_10_FONT_ID, contentY + 32, chapter.c_str());
+  char value[32];
+  if (progress >= 0) {
+    snprintf(value, sizeof(value), "%d%%", progress);
+    draw(UI_10_FONT_ID, contentY + 66, value);
+    GUI.drawProgressBar(renderer, Rect(x, contentY + 89, textWidth, 7), progress, 100, false);
+  }
+  if (SETTINGS.trackReadingStats != 0) {
+    const auto stats = BookReadingStats::load(cachePath);
+    draw(UI_10_FONT_ID, contentY + 107, tr(STR_STATS_TIME_LBL));
+    BookReadingStats::formatDuration(stats.totalReadingSeconds, value, sizeof(value));
+    draw(UI_12_FONT_ID, contentY + 128, value);
+    if (!stats.isCompleted && stats.estimatedTimeLeftSeconds > 0) {
+      draw(UI_10_FONT_ID, contentY + 165, tr(STR_TIME_LEFT));
+      BookReadingStats::formatDuration(stats.estimatedTimeLeftSeconds, value, sizeof(value));
+      draw(UI_12_FONT_ID, contentY + 186, value);
+    }
+
+    int globalOffset = 0;
+    if (x3Stats) {
+      ReadingStatsDateTime today;
+      const bool hasToday = getCurrentLocalReadingStatsDateTime(today);
+      const auto metrics = dashboard::bookMetrics(stats, progress, hasToday ? &today : nullptr);
+      // Two compact rows leave the current cover and book summary intact.
+      // Fixed buffers and the small metrics value live only during sleep rendering.
+      const auto cell = [&](int column, int y, const char* label, const char* text) {
+        const int left = column == 0 ? margin : width / 2;
+        const int cellWidth = width / 2 - margin - 8;
+        renderer.drawText(UI_10_FONT_ID, left, y, renderer.truncatedText(UI_10_FONT_ID, label, cellWidth).c_str());
+        renderer.drawText(UI_12_FONT_ID, left, y + 23,
+                          renderer.truncatedText(UI_12_FONT_ID, text, cellWidth, EpdFontFamily::BOLD).c_str(), true,
+                          EpdFontFamily::BOLD);
+      };
+      renderer.drawLine(margin, contentY + 224, width - margin, contentY + 224);
+      if (metrics.hasDaySpan) {
+        BookReadingStats::formatDuration(metrics.dailySeconds, value, sizeof(value));
+      } else {
+        snprintf(value, sizeof(value), "-");
+      }
+      cell(0, contentY + 238, tr(STR_STATS_DAILY_AVG_LBL), value);
+      snprintf(value, sizeof(value), "%.1f", metrics.pagesPerMinute);
+      cell(1, contentY + 238, tr(STR_STATS_PAGES_PER_MIN), value);
+      char date[24];
+      char label[64];
+      formatReadingStatsShortDate(stats.startDate, date, sizeof(date));
+      snprintf(label, sizeof(label), "%s %s", tr(STR_STATS_STARTED), date);
+      if (metrics.hasDaySpan) {
+        snprintf(value, sizeof(value), "%u %s", static_cast<unsigned>(metrics.elapsedDays),
+                 metrics.elapsedDays == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
+      } else {
+        snprintf(value, sizeof(value), "-");
+      }
+      cell(0, contentY + 308, label, value);
+      formatReadingStatsShortDate(metrics.finishDate, value, sizeof(value));
+      cell(1, contentY + 308, stats.isCompleted ? tr(STR_STATS_FINISHED_DATE) : tr(STR_STATS_EST_FINISH_DATE), value);
+      globalOffset = 152;
+    }
+    const auto totals = GlobalReadingStats::load();
+    renderer.drawLine(margin, contentY + 224 + globalOffset, width - margin, contentY + 224 + globalOffset);
+    renderer.drawText(
+        UI_10_FONT_ID, margin, contentY + 240 + globalOffset,
+        renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_TOTAL_READING_TIME_LBL), width / 2 - margin - 8).c_str());
+    BookReadingStats::formatDuration(totals.totalReadingSeconds, value, sizeof(value));
+    renderer.drawText(UI_12_FONT_ID, margin, contentY + 263 + globalOffset, value, true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, width / 2, contentY + 240 + globalOffset,
+                      renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_COMPLETED_LBL), width / 2 - margin).c_str());
+    snprintf(value, sizeof(value), "%lu", static_cast<unsigned long>(totals.completedBooks));
+    renderer.drawText(UI_12_FONT_ID, width / 2, contentY + 263 + globalOffset, value, true, EpdFontFamily::BOLD);
+  }
+
+  if (SETTINGS.sleepScreenCoverFilter == CrossPointSettings::INVERTED_BLACK_AND_WHITE) renderer.invertScreen();
+  wake_refresh_trace::event("sleep.image.dashboard");
+  renderer.displayBuffer(kSleepClean);
+}
+
 void SleepActivity::renderCoverSleepScreen() const {
   void (SleepActivity::*renderNoCoverSleepScreen)() const;
   bool withOverlay = false;
@@ -1110,7 +1367,8 @@ void SleepActivity::renderCoverSleepScreen() const {
     return (this->*renderNoCoverSleepScreen)();
   }
 
-  const bool originalThresholds = useOriginalCoverThresholds(renderer);
+  // SSD absolute images use the new thresholds; other panels retain legacy tuning.
+  const bool originalThresholds = sleepUsesNativeThresholds(renderer);
   std::string coverBmpPath;
   bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
 
@@ -1163,17 +1421,27 @@ void SleepActivity::renderCoverSleepScreen() const {
   return (this->*renderNoCoverSleepScreen)();
 }
 
-void SleepActivity::renderLastScreenSleepScreen() const {
-  int top, right, bottom, left;
+namespace {
+int quickResumeMoonY(const GfxRenderer& renderer, int& left) {
+  int top, right, bottom;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  // Clear the rounded bottom corner too: how far its arc cuts in at the icon's bottom row.
-  const int radius = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
-                                                                 : BoardConfig::ACTIVE.cornerRadius;
-  const int d = std::max(0, radius - bottom);
-  const int intrusion =
-      radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
-  renderer.drawImage(MoonIcon, std::max(left, intrusion), renderer.getScreenHeight() - bottom - MOONICON_HEIGHT,
-                     MOONICON_WIDTH, MOONICON_HEIGHT);
+  return renderer.getScreenHeight() - bottom - MOONICON_HEIGHT;
+}
+}  // namespace
+
+bool SleepActivity::copyMoonBackground(GfxRenderer& renderer, uint8_t* data, bool restore) {
+  static_assert(MOONICON_WIDTH == MOONICON_HEIGHT, "Sleep icon must be square");
+  int left;
+  const int y = quickResumeMoonY(renderer, left);
+  return restore ? renderer.copyBufferToRegion(left, y, MOONICON_WIDTH, MOONICON_HEIGHT, data, MOON_BACKGROUND_BYTES)
+                 : renderer.copyRegionToBuffer(left, y, MOONICON_WIDTH, MOONICON_HEIGHT, data, MOON_BACKGROUND_BYTES);
+}
+
+void SleepActivity::renderLastScreenSleepScreen() const {
+  int left;
+  const int y = quickResumeMoonY(renderer, left);
+  renderer.fillRect(left, y, MOONICON_WIDTH, MOONICON_HEIGHT, false);
+  renderer.drawIcon(MoonIcon, left, y, MOONICON_WIDTH);
   // Only the moon differs from the displayed frame, so a differential FAST
   // update adds it without the flashing clean pass (which sweeps the panel
   // through the inverse — a full white flash on a night-mode page).

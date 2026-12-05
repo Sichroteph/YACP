@@ -1,6 +1,6 @@
 # Web Server Guide
 
-This guide explains how to use CrossPoint Reader's built-in web server for file
+This guide explains how to use CrossInk's built-in web server for file
 transfer, device settings, Wi-Fi/OPDS management, and SD-card font management.
 
 ## Overview
@@ -12,7 +12,7 @@ The web server is available while the device is in **File Transfer** or
 - Create folders
 - Edit many device settings from a browser
 - Manage saved Wi-Fi networks and OPDS servers
-- Upload and delete SD-card font families
+- Upload and delete `.cpfont` SD-card font families
 - Accept WebDAV clients and Calibre wireless uploads
 
 The server does not require authentication. Use it only on trusted private
@@ -32,14 +32,9 @@ networks or in hotspot mode when you control who is connected.
 ## Join Network Mode
 
 1. Select **Join Network**.
-2. If you have saved Wi-Fi credentials, CrossPoint first tries the last
-   connected network, then other visible saved networks in signal-strength
-   order. Press **Back** to cancel or **Confirm** to stop auto-connect and show
-   the network list.
-3. If the network list is shown, pick a 2.4 GHz Wi-Fi network from the scan
-   results.
-4. Enter the password if prompted.
-5. Save credentials if you want the reader to reconnect automatically next time.
+2. Pick a 2.4 GHz Wi-Fi network from the scan results.
+3. Enter the password if prompted.
+4. Save credentials if you want the reader to reconnect automatically next time.
 
 After connection, the reader shows:
 
@@ -60,9 +55,7 @@ CrossPoint-Reader
 ```
 
 3. Open the URL shown on the reader. `http://crosspoint.local/` is preferred
-   when supported; the fallback IP is typically `http://192.168.4.1/`. Some
-   phones and computers open the reader's home page automatically after
-   joining.
+   when supported; the fallback IP is typically `http://192.168.4.1/`.
 
 The reader displays one QR code for joining the hotspot and another QR code for
 opening the web interface.
@@ -79,7 +72,7 @@ OPDS server.
 
 ## Web Interface
 
-The browser UI has five primary pages.
+The browser UI has four primary pages.
 
 ### Home
 
@@ -92,18 +85,34 @@ The File Manager page can:
 
 - Browse SD-card folders
 - Upload files, using WebSocket upload when available and HTTP upload as a fallback
+- Optimize EPUB files before upload
 - Create folders
 - Download files
 - Rename files
 - Move files into existing folders
-- Delete one or more selected files or empty folders, hidden ones included
-  (shown when **Show Hidden Files** is on)
+- Delete one or more selected files or empty folders
 
-Uploads do not replace a file that has the same name: the upload fails with
-"File already exists". API clients can replace a file with
-`POST /upload?overwrite=1` (see `webserver-endpoints.md`). When EPUB files are
-replaced, moved, renamed, or deleted through the web server, the matching book
-cache is cleared so stale metadata is not reused.
+Existing files with the same name are overwritten by uploads. When EPUB files
+are overwritten, moved, renamed, or deleted through the web server, the matching
+book cache is cleared so stale metadata is not reused.
+
+#### EPUB Optimization
+
+When uploading an EPUB, the upload dialog can optimize the file in the browser
+before sending it to the reader. This is useful for image-heavy books that are
+too large or memory-sensitive for the device.
+
+The default optimization path converts images for e-ink reading, limits them to
+the target device size, saves them as JPEG at 85% quality, and applies basic EPUB
+repairs such as safer SVG handling. Advanced Mode lets you pick the target
+device, JPEG quality, image split or rotation handling, split overlap, and
+whether EPUB sections over 2,000 visible words should be split into smaller
+reader sections.
+
+Optimization changes the EPUB file contents before upload. Note: if you use
+hash-based KOReader sync, this will break the syncing because it changes the epub
+and therefore the hash. If optimization fails, the uploader falls back to sending
+the original file.
 
 ### Settings
 
@@ -119,27 +128,12 @@ not returned by the API.
 ### Fonts
 
 The Fonts page lists installed SD-card font families and lets you upload
-`.cpfont` files, plus `.ttf` and `.otf` files on devices with external RAM.
-Choose the folder that contains one font family; the picker selects folders,
-not single files. The server validates the font family name, filename, and
-font magic bytes before accepting the upload.
+`.cpfont` files. Upload files from one font family at a time. The server validates
+the font family name, filename, and `.cpfont` magic bytes before accepting the
+upload.
 
 Installed fonts appear in **Settings > Reader > Font Family** after the font
 registry refreshes.
-
-On devices with external RAM enabled in CrossPoint, you can use TTF/OTF/TTC
-fonts directly.
-Copy them into `/fonts/` or `/.fonts/` on the SD card. The Fonts page and
-`/api/fonts/upload` accept `.ttf` and `.otf` files but not `.ttc`. See the
-[SD card font guide](./sd-card-fonts.md) for the direct font folder layout.
-To remove a loose direct font, delete its file from the SD card. The Fonts page
-can delete a family stored in a subfolder.
-
-### Plugins
-
-The Plugins page shows the web settings cards of installed SD-card plugins.
-Its navigation link appears only while **Settings > Connectivity > Plugins** is
-enabled on the device. See [SD-card plugins](./sd-plugins.md).
 
 ## Command Line Use
 

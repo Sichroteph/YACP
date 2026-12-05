@@ -2,49 +2,32 @@ name: Compile Release Candidate
 
 on:
   workflow_dispatch:
-    inputs:
-      release_name:
-        description: 'Release name for filenames, e.g. 2.1.0rc (1–200 letters, digits, dots, underscores, or hyphens)'
-        required: true
-        type: string
 
 jobs:
   build-release-candidate:
+    if: github.repository == 'crosspoint-reader/crosspoint-reader'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - pio_env: gh_release_rc
-            device: x3-x4
+            asset: firmware.bin
           - pio_env: sticky-gh_release_rc
-            device: sticky
+            asset: firmware-sticky.bin
           - pio_env: x4pro-gh_release_rc
-            device: x4pro
+            asset: firmware-x4pro.bin
           - pio_env: x4c-gh_release_rc
-            device: x4c
+            asset: firmware-x4c.bin
           - pio_env: papermono-gh_release_rc
-            device: papermono
+            asset: firmware-papermono.bin
           - pio_env: metalio_eink4-gh_release_rc
-            device: metalio_eink4
+            asset: firmware-metalio_eink4.bin
           - pio_env: eego_a4-gh_release_rc
-            device: eego_a4
+            asset: firmware-eego_a4.bin
           - pio_env: picco-gh_release_rc
-            device: picco
-          - pio_env: onepage-gh_release_rc
-            device: onepage
+            asset: firmware-picco.bin
     steps:
-      - name: Set artifact name
-        id: artifact
-        env:
-          RELEASE_NAME: ${{ inputs.release_name }}
-        run: |
-          if [[ ! "$RELEASE_NAME" =~ ^[A-Za-z0-9._-]{1,200}$ ]]; then
-            echo "::error::Enter a release name of 1–200 characters using letters, digits, dots, underscores, or hyphens."
-            exit 1
-          fi
-          echo "name=crosspoint-${RELEASE_NAME}-${{ matrix.device }}" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@v6
         with:
           submodules: recursive
@@ -87,17 +70,30 @@ jobs:
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           ~/.platformio/penv/bin/pio --version
 
+      - name: Extract env
+        run: |
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
+          echo "BRANCH_SUFFIX=${GITHUB_REF_NAME#release/}" >> $GITHUB_ENV
+
       - name: Build CrossPoint Release Candidate
-        run: CROSSPOINT_RC_HASH="${GITHUB_SHA::7}" pio run -e ${{ matrix.pio_env }} -j1
+        env:
+          CROSSPOINT_RC_HASH: ${{ env.SHORT_SHA }}
+        run: pio run -e ${{ matrix.pio_env }} -j1
 
       - name: Name release asset
-        env:
-          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
-        run: cp ".pio/build/${{ matrix.pio_env }}/firmware.bin" "${ARTIFACT_NAME}.bin"
+        run: |
+          if [ "${{ matrix.asset }}" != "firmware.bin" ]; then
+            cp ".pio/build/${{ matrix.pio_env }}/firmware.bin" \
+              ".pio/build/${{ matrix.pio_env }}/${{ matrix.asset }}"
+          fi
 
-      - name: Upload firmware artifact
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ steps.artifact.outputs.name }}
-          path: ${{ steps.artifact.outputs.name }}.bin
-          if-no-files-found: error
+          name: CrossPoint-RC-${{ env.BRANCH_SUFFIX }}-${{ matrix.pio_env }}
+          path: |
+            .pio/build/${{ matrix.pio_env }}/bootloader.bin
+            .pio/build/${{ matrix.pio_env }}/${{ matrix.asset }}
+            .pio/build/${{ matrix.pio_env }}/firmware.elf
+            .pio/build/${{ matrix.pio_env }}/firmware.map
+            .pio/build/${{ matrix.pio_env }}/partitions.bin

@@ -77,6 +77,13 @@ def get_base_version(project_dir):
 
 
 def inject_version(env):
+    # YACP's guarded wrapper reserves its complete firmware/OTA identity.
+    # Upstream development profiles now share the Pro and Classic env names.
+    flags = env.get('BUILD_FLAGS', [])
+    if isinstance(flags, str):
+        flags = flags.split()
+    if any(str(flag).split('=', 1)[0] == '-DYACP_FIRMWARE' for flag in flags):
+        return
     # Only applies to development environments; release envs set the
     # version via build_flags in platformio.ini and are unaffected.
     if env['PIOENV'] not in (

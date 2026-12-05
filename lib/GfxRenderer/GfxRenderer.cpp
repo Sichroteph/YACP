@@ -1921,6 +1921,19 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   display.displayBuffer(refreshMode, fadingFix);
 }
 
+void GfxRenderer::restorePageFromSleepCover() const {
+#ifdef SIMULATOR
+  displayBuffer(HalDisplay::HALF_REFRESH);
+#else
+  const auto mode = applyPromotedRefresh(HalDisplay::HALF_REFRESH);
+  if (mode == HalDisplay::HALF_REFRESH) {
+    display.restorePageFromSleepCover(fadingFix);
+  } else {
+    display.displayBuffer(mode, fadingFix);
+  }
+#endif
+}
+
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
@@ -2645,6 +2658,11 @@ void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
   display.displayGrayscaleBase(applyPromotedRefresh(fallback), fadingFix);
 }
 
+void GfxRenderer::displayGrayscaleBaseIntermediate(HalDisplay::RefreshMode fallback) const {
+  absoluteGrayPlanes = false;
+  display.displayGrayscaleBase(fallback, false);
+}
+
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
   absoluteGrayPlanes = false;
   if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
@@ -2652,6 +2670,33 @@ bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDispla
   promotedRefreshPending_ = false;
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
   return true;
+}
+
+void GfxRenderer::displayMonochromeReinforcement() const {
+  absoluteGrayPlanes = false;
+#ifdef SIMULATOR
+  display.displayGrayscaleBase(HalDisplay::FAST_REFRESH, fadingFix);
+#else
+  display.displayMonochromeReinforcement(fadingFix);
+#endif
+}
+
+void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
+  if (w <= 0 || h <= 0) return;
+  // Rotate the logical rect's opposite corners to physical panel coords; the
+  // physical bbox stays axis-aligned for all four orientations.
+  int ax, ay, bx, by;
+  rotateCoordinates(orientation, x, y, &ax, &ay, panelWidth, panelHeight);
+  rotateCoordinates(orientation, x + w - 1, y + h - 1, &bx, &by, panelWidth, panelHeight);
+  int x0 = ax < bx ? ax : bx, x1 = ax > bx ? ax : bx;
+  int y0 = ay < by ? ay : by, y1 = ay > by ? ay : by;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 >= panelWidth) x1 = panelWidth - 1;
+  if (y1 >= panelHeight) y1 = panelHeight - 1;
+  if (x1 < x0 || y1 < y0) return;
+  display.preconditionGrayscale(static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
+                                static_cast<uint16_t>(x1 - x0 + 1), static_cast<uint16_t>(y1 - y0 + 1));
 }
 
 bool GfxRenderer::displayRetainedGrayscaleOverlay(int x, int y, int width, int height, bool restore) const {

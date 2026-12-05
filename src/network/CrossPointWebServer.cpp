@@ -6,6 +6,7 @@
 #include <Crypto.h>
 #include <DeviceSecret.h>
 #include <FsHelpers.h>
+#include <HalDisplay.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
@@ -26,23 +27,39 @@
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
 #include <fcntl.h>
-#include <lwip/sockets.h>
 #include <unistd.h>
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
+#include "ProtectedPaths.h"
+#include "html/assets/crosspoint_iconSvg.generated.h"
+#include "html/assets/iconsSvg.generated.h"
+#include "html/assets/webCss.generated.h"
+#include "html/js/epub_optimizerJs.generated.h"
+#include "util/FirmwareIdentity.h"
+#include "util/PluginHttp.h"
+#include "util/PluginLocations.h"
+#ifdef SIMULATOR
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#else
+#include <lwip/sockets.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdlib>
-#include <cstring>
+#include <cerrno>
 #include <string_view>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
+#include "CrossPointState.h"
+#include "FirmwareFlasher.h"
 #include "FontInstaller.h"
 #include "OpdsServerStore.h"
-#include "ProtectedPaths.h"
+#include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
 #include "WebDAVHandler.h"
@@ -55,17 +72,14 @@
 #include "html/PluginsPageHtml.generated.h"
 #include "html/RunnerPageHtml.generated.h"
 #include "html/SettingsPageHtml.generated.h"
-#include "html/assets/crosspoint_iconSvg.generated.h"
-#include "html/assets/iconsSvg.generated.h"
-#include "html/assets/webCss.generated.h"
-#include "html/js/epub_optimizerJs.generated.h"
+#include "html/SleepImagesPageHtml.generated.h"
+#include "html/YacpLogoSvg.generated.h"
+#include "html/js/SleepImagePrepJs.generated.h"
 #include "html/js/jszip_minJs.generated.h"
 #include "html/js/plugin_hostJs.generated.h"
 #include "util/BookCacheUtils.h"
-#include "util/DictionaryRegistry.h"
-#include "util/FirmwareIdentity.h"
-#include "util/PluginHttp.h"
-#include "util/PluginLocations.h"
+#include "util/BookGallery.h"
+#include "util/BookPathMove.h"
 #include "util/TaskWatchdog.h"
 #include "util/UrlUtils.h"
 
@@ -82,6 +96,19 @@ class CrossPointHttpServer final : public WebServer {
  public:
   explicit CrossPointHttpServer(uint16_t port) : WebServer(port) {}
 
+#ifndef SIMULATOR
+  String settingsResponseHeader(bool& chunked) {
+    String header;
+    setContentLength(CONTENT_LENGTH_UNKNOWN);
+    _prepareHeader(header, 200, "application/json", 0);
+    chunked = _chunked;
+    // This response writes its own framing with the same deadline. Never let
+    // WebServer's finalizer append an unbounded terminator after an abort.
+    _chunked = false;
+    return header;
+  }
+#endif
+
   void releaseRequestArguments() {
     if (_currentArgs) {
       delete[] _currentArgs;
@@ -96,6 +123,7 @@ class CrossPointHttpServer final : public WebServer {
     _postArgsLen = 0;
   }
 
+#ifndef SIMULATOR
  protected:
   // NetworkClient::write gives up after ten seconds without progress and
   // returns a short count, but WebServer ignores it and writes the next chunk,
@@ -117,6 +145,85 @@ class CrossPointHttpServer final : public WebServer {
     }
     return sent;
   }
+#endif
+};
+
+class SettingsResponse {
+ public:
+  explicit SettingsResponse(CrossPointHttpServer& server) : server(server) {}
+
+  ~SettingsResponse() {
+#ifndef SIMULATOR
+    if (!complete) server.client().stop();
+#endif
+  }
+
+  bool expired() const { return static_cast<uint32_t>(millis() - started) >= 3000; }
+
+  bool begin() {
+    if (expired()) return false;
+#ifdef SIMULATOR
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    return true;
+#else
+    const auto header = server.settingsResponseHeader(chunked);
+    return header.length() && writeAll(header.c_str(), header.length());
+#endif
+  }
+
+  bool body(const char* data, size_t size) {
+    if (expired()) return false;
+    if (size == 0) return true;
+#ifdef SIMULATOR
+    server.sendContent(data, size);
+    return true;
+#else
+    if (!chunked) return writeAll(data, size);
+    char prefix[2 * sizeof(size_t) + 3];
+    const int length = snprintf(prefix, sizeof(prefix), "%zx\r\n", size);
+    return length > 0 && static_cast<size_t>(length) < sizeof(prefix) && writeAll(prefix, length) &&
+           writeAll(data, size) && writeAll("\r\n", 2);
+#endif
+  }
+
+  bool finish() {
+    if (expired()) return false;
+#ifdef SIMULATOR
+    server.sendContent("");
+    return true;
+#else
+    complete = !chunked || writeAll("0\r\n\r\n", 5);
+    return complete;
+#endif
+  }
+
+ private:
+  CrossPointHttpServer& server;
+  const uint32_t started = millis();
+
+#ifndef SIMULATOR
+  bool chunked = false;
+  bool complete = false;
+
+  bool writeAll(const char* data, size_t remaining) {
+    const int socket = server.client().fd();
+    if (socket < 0) return false;
+    while (remaining) {
+      if (expired()) return false;
+      const auto written = ::send(socket, data, remaining, MSG_DONTWAIT);
+      if (written > 0) {
+        data += written;
+        remaining -= written;
+      } else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        delay(1);
+      } else if (written == 0 || errno != EINTR) {
+        return false;
+      }
+    }
+    return !expired();
+  }
+#endif
 };
 
 void releaseRequestArguments(WebServer* server) {
@@ -124,6 +231,36 @@ void releaseRequestArguments(WebServer* server) {
 }
 
 constexpr uint16_t LOCAL_UDP_PORT = 8134;
+
+struct WebSettingsCategory {
+  const char* key;
+  StrId category;
+};
+
+constexpr WebSettingsCategory WEB_SETTINGS_CATEGORIES[] = {
+    {"display", StrId::STR_CAT_DISPLAY},
+    {"reader", StrId::STR_CAT_READER},
+    {"controls", StrId::STR_CAT_CONTROLS},
+    {"system", StrId::STR_CAT_SYSTEM},
+    {"other", StrId::STR_NONE_OPT},
+    {"kosync", StrId::STR_KOREADER_SYNC},
+    {"status-bar", StrId::STR_CUSTOMISE_STATUS_BAR},
+};
+
+void sendSettingsCategories(WebServer& server) {
+  JsonDocument doc;
+  const auto categories = doc.to<JsonArray>();
+  for (const auto& entry : WEB_SETTINGS_CATEGORIES) {
+    const auto category = categories.add<JsonObject>();
+    category["id"] = entry.key;
+    category["label"] = I18N.get(entry.category);
+  }
+  String json;
+  serializeJson(doc, json);
+  SettingsResponse response(static_cast<CrossPointHttpServer&>(server));
+  if (!response.begin() || !response.body(json.c_str(), json.length())) return;
+  response.finish();
+}
 
 // Static pointer for WebSocket callback (WebSocketsServer requires C-style callback)
 CrossPointWebServer* wsInstance = nullptr;
@@ -441,7 +578,21 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
 
   // Setup routes
   LOG_DBG("WEB", "Setting up routes...");
-  server->addHandler(new RouteHandler(*this));  // Deleted with the WebServer (stop() resets it)
+  // WebServer takes ownership and deletes this one handler on stop().
+  auto* routes = new (std::nothrow) RouteHandler(*this);
+  if (!routes) {
+    LOG_ERR("WEB", "OOM: route handler");
+    server.reset();
+    return;
+  }
+  server->addHandler(routes);
+  server->on("/sleep-images", HTTP_GET, [this] { handleSleepImagesPage(); });
+  server->on("/logo.svg", HTTP_GET, [this] { handleLogo(); });
+  server->on("/js/sleep-image-prep.js", HTTP_GET, [this] { handleSleepImagePrepScript(); });
+  server->on("/api/sleep-images/prepare", HTTP_POST, [this] { handleSleepImagesPrepare(false); });
+  server->on("/api/book-gallery/prepare", HTTP_POST, [this] { handleSleepImagesPrepare(true); });
+  server->on("/api/firmware/install", HTTP_POST, [this] { handleFirmwareInstall(); });
+  server->on("/api/settings/categories", HTTP_GET, [this] { sendSettingsCategories(*server); });
   server->onNotFound([this] { handleNotFound(); });
   LOG_DBG("WEB", "[MEM] Free heap after route setup: %d bytes", ESP.getFreeHeap());
 
@@ -582,6 +733,7 @@ void CrossPointWebServer::stop() {
 }
 
 void CrossPointWebServer::handleClient() {
+  if (BookPathMove::blocked()) return;
   static unsigned long lastDebugPrint = 0;
 
   // Check running flag FIRST before accessing server
@@ -602,10 +754,7 @@ void CrossPointWebServer::handleClient() {
   }
 
   server->handleClient();
-  // WebServer otherwise keeps the last request's argument strings allocated
-  // until another request arrives. They are no longer observable once its
-  // handler returns, so release them now instead of retaining a JSON body.
-  releaseRequestArguments(server.get());
+  if (BookPathMove::blocked()) return;
 
   // Handle WebSocket events
   if (wsServer) {
@@ -692,7 +841,7 @@ static void sendStaticContent(WebServer* server, const char* data, size_t len, c
   server->sendHeader("Content-Encoding", "gzip");
   server->sendHeader("ETag", etag);
   // no-cache: the browser may cache, but must revalidate (conditional GET)
-  // before reuse — this is what unlocks 304 responses.
+  // before reuse â€” this is what unlocks 304 responses.
   server->sendHeader("Cache-Control", "no-cache");
   server->send_P(200, contentType, data, len);
 }
@@ -705,6 +854,92 @@ void CrossPointWebServer::handleRoot() const {
 void CrossPointWebServer::handleJszip() const {
   sendStaticContent(server.get(), jszip_minJs, jszip_minJsCompressedSize, jszip_minJsETag, "application/javascript");
   LOG_DBG("WEB", "Served jszip.min.js");
+}
+
+void CrossPointWebServer::handleSleepImagesPage() const {
+  sendStaticContent(server.get(), SleepImagesPageHtml, sizeof(SleepImagesPageHtml), SleepImagesPageHtmlETag,
+                    "text/html");
+}
+
+void CrossPointWebServer::handleLogo() const {
+  sendStaticContent(server.get(), YacpLogoSvg, sizeof(YacpLogoSvg), YacpLogoSvgETag, "image/svg+xml");
+}
+
+void CrossPointWebServer::handleSleepImagePrepScript() const {
+  sendStaticContent(server.get(), SleepImagePrepJs, sizeof(SleepImagePrepJs), SleepImagePrepJsETag,
+                    "application/javascript");
+}
+
+void CrossPointWebServer::handleSleepImagesPrepare(const bool bookSpecific) const {
+  if (wsUploadInProgress || upload.file || fontUpload.file) {
+    server->send(409, "text/plain", "An upload is still in progress");
+    return;
+  }
+  char folder[BookGallery::FOLDER_CAPACITY] = "/.sleep";
+  if (bookSpecific) {
+    const String book = server->arg("bookPath");
+    const std::string_view path(book.c_str(), book.length());
+    bool valid =
+        path.size() > 1 && path.size() < BookGallery::IMAGE_PATH_CAPACITY && path.front() == '/' && path.back() != '/';
+    for (const unsigned char c : path) {
+      if (c < 32 || c == 127 || c == ':' || c == '?' || c == '*' || c == '\\') valid = false;
+    }
+    for (size_t start = 1; valid && start < path.size();) {
+      const size_t slash = path.find('/', start);
+      const auto part = path.substr(start, slash == std::string_view::npos ? path.size() - start : slash - start);
+      if (!FsHelpers::isSafePathComponent(part) || part.front() == '.') valid = false;
+      if (slash == std::string_view::npos) break;
+      start = slash + 1;
+    }
+    if (!valid || !BookGallery::folderForBook(path, folder)) {
+      server->send(400, "text/plain", "Invalid book path");
+      return;
+    }
+    if (!Storage.exists(book.c_str())) {
+      server->send(404, "text/plain", "Book not found");
+      return;
+    }
+    HalFile file;
+    if (!Storage.openFileForRead("GALLERY", book.c_str(), file)) {
+      server->send(500, "text/plain", "Cannot read book");
+      return;
+    }
+    const bool directory = file.isDirectory();
+    file.close();
+    if (directory) {
+      server->send(400, "text/plain", "Book path is a directory");
+      return;
+    }
+  }
+  const auto ensureDirectory = [](const char* path) {
+    if (!Storage.exists(path) && !Storage.mkdir(path)) return false;
+    auto file = Storage.open(path);
+    if (!file) return false;
+    const bool directory = file.isDirectory();
+    file.close();
+    return directory;
+  };
+  if ((bookSpecific && !ensureDirectory(BookGallery::ROOT)) || !ensureDirectory(folder)) {
+    LOG_ERR("GALLERY", "Cannot prepare image directory");
+    server->send(500, "text/plain", "Cannot prepare image directory");
+    return;
+  }
+  JsonDocument doc;
+  doc["path"] = folder;
+  if (bookSpecific) {
+    const String path = server->arg("bookPath");
+    // Reuse already loaded metadata, without parsing an EPUB or building covers.
+    for (const auto& book : RECENT_BOOKS.getBooks()) {
+      if (book.path == path.c_str()) {
+        doc["title"] = book.title;
+        doc["author"] = book.author;
+        break;
+      }
+    }
+  }
+  String response;
+  serializeJson(doc, response);
+  server->send(200, "application/json", response);
 }
 
 void CrossPointWebServer::handleNotFound() const {
@@ -734,6 +969,10 @@ void CrossPointWebServer::handleStatus() const {
   doc["rssi"] = apMode ? 0 : WiFi.RSSI();
   doc["freeHeap"] = ESP.getFreeHeap();
   doc["uptime"] = millis() / 1000;
+  doc["deviceName"] = SETTINGS.getEffectiveDeviceName();
+  doc["currentBookPath"] = APP_STATE.openEpubPath;
+  doc["imageWidth"] = std::min(display.getDisplayWidth(), display.getDisplayHeight());
+  doc["imageHeight"] = std::max(display.getDisplayWidth(), display.getDisplayHeight());
   // Tells the EPUB optimizer to keep the book's TTF/OTF fonts (BookFontSystem).
   doc["embeddedFonts"] = CROSSPOINT_VECTOR_FONTS != 0;
   // ?plugin=<name> adds a stable device ID for that plugin: sha256(secret ||
@@ -1167,6 +1406,7 @@ void CrossPointWebServer::handleUpload(UploadState& state) const {
           if (keepStaged) {
             // The original is gone: drop its cache and Library entry.
             clearBookCache(dest.c_str());
+            sleepImageChanged(dest.c_str());
             if (library::isLibraryBookFile(dest.c_str())) library::markLibraryIndexDirty();
           }
         }
@@ -1215,6 +1455,106 @@ void CrossPointWebServer::handleUploadPost(UploadState& state) const {
   // A later POST without a file part must not repeat this result.
   state.success = false;
   state.error = "";
+}
+
+void CrossPointWebServer::handleFirmwareInstall() const {
+  // This explicit maintenance API retains YACP's wire contract. Ordinary
+  // uploads never install anything, and an active transfer keeps its file.
+  if (wsUploadInProgress || upload.file || fontUpload.file) {
+    server->send(409, "text/plain", "An upload is still in progress");
+    return;
+  }
+  String path = server->hasArg("path") ? server->arg("path") : String();
+  String confirm = server->hasArg("confirm") ? server->arg("confirm") : String();
+  if ((path.isEmpty() || confirm.isEmpty()) && server->hasArg("plain")) {
+    const String body = server->arg("plain");
+    if (body.length() > 1024) {
+      server->send(413, "text/plain", "Firmware request is too large");
+      return;
+    }
+    // Bounded maintenance-only JSON, using the same parser as other API routes.
+    JsonDocument doc;
+    if (deserializeJson(doc, body)) {
+      server->send(400, "text/plain", "Invalid JSON");
+      return;
+    }
+    for (const char* key : {"path", "confirm"}) {
+      if (doc[key].is<const char*>()) {
+        const JsonString value = doc[key].as<JsonString>();
+        if (std::strlen(value.c_str()) != value.size()) {
+          server->send(400, "text/plain", "Invalid firmware request");
+          return;
+        }
+      }
+    }
+    if (path.isEmpty() && doc["path"].is<const char*>()) path = doc["path"].as<const char*>();
+    if (confirm.isEmpty() && doc["confirm"].is<const char*>()) confirm = doc["confirm"].as<const char*>();
+  }
+  if (path.isEmpty() || confirm != "install") {
+    server->send(400, "text/plain", "Missing path or confirm=install");
+    return;
+  }
+  if (path.length() > 512 || path[0] != '/' || path == "/" || path.endsWith("/")) {
+    server->send(400, "text/plain", "Invalid firmware path");
+    return;
+  }
+  // Validate each original component before any normalization. A view avoids
+  // per-component String allocations and rejects traversal rather than erasing it.
+  const std::string_view full(path.c_str(), path.length());
+  for (const unsigned char c : full) {
+    if (c < 32 || c == 127 || c == ':' || c == '?' || c == '*') {
+      server->send(400, "text/plain", "Invalid firmware path");
+      return;
+    }
+  }
+  for (size_t start = 1; start < full.size();) {
+    const size_t slash = full.find('/', start);
+    const auto part = full.substr(start, slash == std::string_view::npos ? full.size() - start : slash - start);
+    if (!FsHelpers::isSafePathComponent(part)) {
+      server->send(400, "text/plain", "Invalid firmware path");
+      return;
+    }
+    if (part.front() == '.' || part == "System Volume Information" || part == "XTCache") {
+      server->send(403, "text/plain", "Access denied to protected path");
+      return;
+    }
+    if (slash == std::string_view::npos) break;
+    start = slash + 1;
+  }
+  if (!FsHelpers::checkFileExtension(path, ".bin")) {
+    server->send(400, "text/plain", "Firmware path must end in .bin");
+    return;
+  }
+  if (!Storage.exists(path.c_str())) {
+    server->send(404, "text/plain", "Firmware file not found");
+    return;
+  }
+  HalFile file;
+  if (!Storage.openFileForRead("WEB", path.c_str(), file)) {
+    server->send(500, "text/plain", "Failed to open firmware file");
+    return;
+  }
+  const bool directory = file.isDirectory();
+  file.close();
+  if (directory) {
+    server->send(400, "text/plain", "Firmware path is a directory");
+    return;
+  }
+#ifdef SIMULATOR
+  server->send(503, "text/plain", "Firmware installation is disabled in the simulator");
+#else
+  resetTaskWatchdogIfSubscribed();
+  const auto result = firmware_flash::flashFromSdPath(
+      path.c_str(), [](size_t, size_t, void*) { resetTaskWatchdogIfSubscribed(); }, nullptr);
+  if (result != firmware_flash::Result::OK) {
+    LOG_ERR("WEB", "Remote firmware install failed: %s", firmware_flash::resultName(result));
+    server->send(500, "text/plain", String("Firmware install failed: ") + firmware_flash::resultName(result));
+    return;
+  }
+  server->send(200, "text/plain", "Firmware installed, restarting");
+  delay(500);
+  ESP.restart();
+#endif
 }
 
 void CrossPointWebServer::handleCreateFolder() const {
@@ -1345,11 +1685,13 @@ void CrossPointWebServer::handleRename() const {
     return;
   }
 
-  clearBookCache(itemPath.c_str());
   file.close();
-  const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
+  // A staged EPUB can become visible when its move journal is recovered.
+  if (library::isLibraryBookFile(newPath.c_str())) library::markLibraryIndexDirty();
+  const bool success = BookPathMove::move(itemPath.c_str(), newPath.c_str());
 
   if (success) {
+    sleepImageChanged(itemPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
@@ -1444,11 +1786,11 @@ void CrossPointWebServer::handleMove() const {
     return;
   }
 
-  clearBookCache(itemPath.c_str());
   file.close();
-  const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
+  const bool success = BookPathMove::move(itemPath.c_str(), newPath.c_str());
 
   if (success) {
+    sleepImageChanged(itemPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
@@ -1556,7 +1898,7 @@ void CrossPointWebServer::handleDelete() const {
       f.close();
       success = Storage.rmdir(itemPath.c_str());
     } else {
-      // It's a file (or couldn't open as dir) — remove file
+      // It's a file (or couldn't open as dir) â€” remove file
       if (f) f.close();
       success = removeBookFile(itemPath.c_str());
     }
@@ -1581,107 +1923,185 @@ void CrossPointWebServer::handleSettingsPage() const {
 
 void CrossPointWebServer::handleGetSettings() const {
   // Pass the SD font registry so the fontFamily setting's enumStringValues
-  // includes SD-resident families — otherwise the web API only exposes the
-  // three built-in fonts.
+  // includes both the built-in and SD-resident families.
+  std::optional<StrId> category;
+  if (server->hasArg("category")) {
+    const auto key = server->arg("category");
+    for (const auto& entry : WEB_SETTINGS_CATEGORIES) {
+      if (key == entry.key) {
+        category = entry.category;
+        break;
+      }
+    }
+    if (!category) {
+      server->send(400, "text/plain", "Unknown settings category");
+      return;
+    }
+  }
+
+  SettingsResponse response(*static_cast<CrossPointHttpServer*>(server.get()));
+  const bool reader = !category || *category == StrId::STR_CAT_READER;
   std::vector<DictionaryEntry> dictionaries;
-  DictionaryRegistry::discover(dictionaries);
+  if (reader) DictionaryRegistry::discover(dictionaries);
   // ?keys=a,b returns only those settings, so a plugin need not read the whole list.
   const String keys = server->arg("keys");
   const auto wants = [&keys](const char* key) { return key && (keys.isEmpty() || listContainsKey(keys, key)); };
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
-  ChunkedReply reply(*server);
-  reply.write("[");
+  if (!response.begin()) return;
+
+  // Combine small rows and delimiters to avoid a separate chunked write for each one.
+  char batch[1024];
+  size_t buffered = 0;
+  const auto sendChunk = [&](const char* data, size_t length) {
+    if (!response.body(data, length)) return false;
+    yield();
+    resetTaskWatchdogIfSubscribed();
+    return true;
+  };
+  const auto flush = [&] {
+    if (buffered && !sendChunk(batch, buffered)) return false;
+    buffered = 0;
+    return true;
+  };
+  const auto append = [&](const char* data, size_t length) {
+    if (length > sizeof(batch) - buffered && !flush()) return false;
+    if (length > sizeof(batch)) return sendChunk(data, length);
+    memcpy(batch + buffered, data, length);
+    buffered += length;
+    return true;
+  };
+  if (!append("[", 1)) return;
+  bool sendOk = true;
 
   bool seenFirst = false;
+  // Reuse a bounded response-row buffer; only a larger font catalogue row
+  // falls back to one temporary heap allocation.
+  char output[512];
+  constexpr size_t outputSize = sizeof(output);
   JsonDocument doc;
 
-  // One entry at a time: building the whole list first can exhaust the heap
-  // right after a plugin relay.
-  forEachSetting(&sdFontSystem.registry(), &dictionaries, wants, [&](const SettingInfo& s) {
-    if (s.webHidden) return;
-
-    doc.clear();
-    doc["key"] = s.key;
-    doc["name"] = I18N.get(s.nameId);
-    doc["category"] = I18N.get(s.category);
-
-    switch (s.type) {
-      case SettingType::TOGGLE: {
-        doc["type"] = "toggle";
-        if (s.valuePtr) {
-          doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+  forEachSetting(
+      reader ? &sdFontSystem.registry() : nullptr, reader ? &dictionaries : nullptr,
+      [&](const char* key) { return sendOk && !response.expired() && wants(key); },
+      [&](const SettingInfo& s) {
+        if (!sendOk || response.expired()) {
+          sendOk = false;
+          return;
         }
-        break;
-      }
-      case SettingType::ENUM: {
-        const auto labels = s.enumLabels();
-        const bool toggle = s.enumStringValues.empty() && labels.size() == 2 && labels[0] == StrId::STR_STATE_OFF &&
-                            labels[1] == StrId::STR_STATE_ON;
-        doc["type"] = toggle ? "toggle" : "enum";
-        if (s.valuePtr) {
-          doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
-        } else if (s.valueGetter) {
-          doc["value"] = static_cast<int>(s.valueGetter());
-        }
-        if (toggle) break;
-        JsonArray options = doc["options"].to<JsonArray>();
-        if (!s.enumStringValues.empty()) {
-          for (const auto& opt : s.enumStringValues) {
-            options.add(opt);
+        if (!s.key || s.webHidden) return;
+
+        doc.clear();
+        doc["key"] = s.key;
+        doc["name"] = I18N.get(s.nameId);
+        doc["category"] = I18N.get(s.category);
+
+        switch (s.type) {
+          case SettingType::TOGGLE: {
+            doc["type"] = "toggle";
+            if (s.valuePtr) {
+              doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+            }
+            break;
           }
-        } else {
-          for (const auto& opt : s.enumLabels()) {
-            options.add(I18N.get(opt));
+          case SettingType::ENUM: {
+            const auto labels = s.enumLabels();
+            const bool toggle = s.enumStringValues.empty() && labels.size() == 2 && labels[0] == StrId::STR_STATE_OFF &&
+                                labels[1] == StrId::STR_STATE_ON;
+            doc["type"] = toggle ? "toggle" : "enum";
+            if (s.valuePtr) {
+              doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+            } else if (s.valueGetter) {
+              doc["value"] = static_cast<int>(s.valueGetter());
+            }
+            if (toggle) break;
+            JsonArray options = doc["options"].to<JsonArray>();
+            if (!s.enumStringValues.empty()) {
+              for (const auto& opt : s.enumStringValues) {
+                options.add(opt);
+              }
+            } else {
+              for (const auto& opt : s.enumLabels()) {
+                options.add(I18N.get(opt));
+              }
+            }
+            break;
+          }
+          case SettingType::VALUE: {
+            doc["type"] = "value";
+            if (s.valuePtr) {
+              doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+            }
+            doc["min"] = s.valueRange.min;
+            doc["max"] = s.valueRange.max;
+            doc["step"] = s.valueRange.step;
+            break;
+          }
+          case SettingType::STRING: {
+            doc["type"] = "string";
+            if (s.obfuscated) {
+              // Device-bound credentials may contain invalid text after an SD card move.
+              doc["value"] = nullptr;
+              doc["hasPassword"] =
+                  s.stringGetter
+                      ? !s.stringGetter().empty()
+                      : s.stringMaxLen > 0 && *(reinterpret_cast<const char*>(&SETTINGS) + s.stringOffset) != '\0';
+            } else if (s.stringGetter) {
+              doc["value"] = s.stringGetter();
+            } else if (s.stringMaxLen > 0) {
+              doc["value"] = reinterpret_cast<const char*>(&SETTINGS) + s.stringOffset;
+            }
+            break;
+          }
+          default:
+            return;
+        }
+
+        if (s.nameId == StrId::STR_DISPLAY_MODE) {
+          doc["magicFlashAvailable"] = SETTINGS.supportsMagicFlash();
+          if (!SETTINGS.supportsMagicFlash()) {
+            doc["disabledOptions"].to<JsonArray>().add(0);
+            doc["availabilityHint"] = I18N.get(StrId::STR_MAGIC_FLASH_UNAVAILABLE);
           }
         }
-        break;
-      }
-      case SettingType::VALUE: {
-        doc["type"] = "value";
-        if (s.valuePtr) {
-          doc["value"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+        if (SETTINGS.supportsMagicFlash() && (s.nameId == StrId::STR_REFRESH_FREQ || s.nameId == StrId::STR_TEXT_AA)) {
+          doc["classicValue"] = static_cast<int>(SETTINGS.*(s.valuePtr));
+          doc["disabled"] = SETTINGS.isMagicFlash();
+          doc["disabledHint"] =
+              I18N.get(s.nameId == StrId::STR_TEXT_AA ? StrId::STR_AA_MAGIC_HINT : StrId::STR_REFRESH_LOCK_HINT);
+          doc["value"] = s.nameId == StrId::STR_TEXT_AA ? static_cast<int>(SETTINGS.isTextAntiAliasingEnabled())
+                                                        : static_cast<int>(SETTINGS.getRefreshFrequencySetting());
         }
-        doc["min"] = s.valueRange.min;
-        doc["max"] = s.valueRange.max;
-        doc["step"] = s.valueRange.step;
-        break;
-      }
-      case SettingType::STRING: {
-        doc["type"] = "string";
-        if (s.obfuscated) {
-          // Device-bound credentials may contain invalid text after an SD card move.
-          doc["value"] = nullptr;
-          doc["hasPassword"] =
-              s.stringGetter
-                  ? !s.stringGetter().empty()
-                  : s.stringMaxLen > 0 && *(reinterpret_cast<const char*>(&SETTINGS) + s.stringOffset) != '\0';
-        } else if (s.stringGetter) {
-          doc["value"] = s.stringGetter();
-        } else if (s.stringMaxLen > 0) {
-          doc["value"] = reinterpret_cast<const char*>(&SETTINGS) + s.stringOffset;
+
+        const char* json = output;
+        // A font catalogue can exceed the stack buffer. Allocate only for that response row.
+        std::unique_ptr<char[]> large;
+        size_t len = serializeJson(doc, output, outputSize);
+        if (len >= outputSize) {
+          len = measureJson(doc);
+          large = makeUniqueNoThrow<char[]>(len + 1);
+          if (!large) {
+            LOG_ERR("WEB", "OOM: setting JSON for %s (%zu bytes)", s.key, len);
+            return;
+          }
+          serializeJson(doc, large.get(), len + 1);
+          json = large.get();
         }
-        break;
-      }
-      default:
-        return;
-    }
 
-    // A truncated options list would shift option indexes, so skip the entry instead.
-    if (doc.overflowed()) {
-      LOG_ERR("WEB", "OOM: setting JSON for %s", s.key);
-      return;
-    }
-    if (seenFirst) reply.write(',');
-    seenFirst = true;
-    serializeJson(doc, reply);
-    yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
-  });
+        if (doc.overflowed()) {
+          LOG_ERR("WEB", "OOM: setting JSON for %s", s.key);
+          return;
+        }
+        if (seenFirst && !append(",", 1)) {
+          sendOk = false;
+          return;
+        }
+        seenFirst = true;
+        if (!append(json, len)) sendOk = false;
+      },
+      category);
 
-  reply.write("]");
-  reply.end();
+  if (!sendOk || response.expired()) return;
+  if (!append("]", 1) || !flush() || !response.finish()) return;
   LOG_DBG("WEB", "Served settings API");
 }
 
@@ -1699,14 +2119,50 @@ void CrossPointWebServer::handlePostSettings() {
     return;
   }
 
+  // Validate before mutating any member, including other fields in this request.
+  if (doc.as<JsonObjectConst>().containsKey("deviceName")) {
+    const JsonString name = doc["deviceName"].as<JsonString>();
+    if (!doc["deviceName"].is<const char*>() ||
+        !CrossPointSettings::isValidDeviceName(std::string_view(name.c_str(), name.size()))) {
+      server->send(400, "text/plain", "Invalid deviceName: use 2 to 20 UTF-8 bytes, or empty for default");
+      return;
+    }
+  }
   std::vector<DictionaryEntry> dictionaries;
   DictionaryRegistry::discover(dictionaries);
   const auto& settings = getSettingsList(&sdFontSystem.registry(), &dictionaries);
   int applied = 0;
 
+  // Resolve the mode first so a batch request cannot overwrite the preserved
+  // Classic choices with Magic Flash's displayed Off / one-page values.
+  if (!doc["displayMode"].isNull()) {
+    if (!doc["displayMode"].is<int>() || doc["displayMode"].as<int>() < 0 || doc["displayMode"].as<int>() > 1) {
+      server->send(400, "text/plain", "Invalid displayMode");
+      return;
+    }
+    if (doc["displayMode"].as<int>() == 0 && !SETTINGS.supportsMagicFlash()) {
+      server->send(400, "text/plain", tr(STR_MAGIC_FLASH_UNAVAILABLE));
+      return;
+    }
+    SETTINGS.refreshAction = doc["displayMode"].as<int>() == 0 ? CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X
+                                                               : CrossPointSettings::REFRESH_FULL;
+    applied++;
+  } else if (SETTINGS.supportsMagicFlash() && doc["refreshAction"].is<int>()) {
+    const int legacyMode = doc["refreshAction"].as<int>();
+    if (legacyMode >= 0 && legacyMode <= 2) {
+      SETTINGS.refreshAction =
+          legacyMode == 0 ? CrossPointSettings::REFRESH_FULL : CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X;
+      applied++;
+    }
+  }
+
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
     if (!doc[s.key].is<JsonVariant>()) continue;
+    if (strcmp(s.key, "displayMode") == 0 || strcmp(s.key, "refreshAction") == 0) continue;
+    if (SETTINGS.isMagicFlash() &&
+        (s.valuePtr == &CrossPointSettings::refreshFrequency || s.valuePtr == &CrossPointSettings::textAntiAliasing))
+      continue;
 
     switch (s.type) {
       case SettingType::TOGGLE: {
@@ -1724,6 +2180,7 @@ void CrossPointWebServer::handlePostSettings() {
         if (val >= 0 && val < maxVal) {
           if (s.valuePtr) {
             SETTINGS.*(s.valuePtr) = static_cast<uint8_t>(val);
+            if (s.valuePtr == &CrossPointSettings::lineSpacing) SETTINGS.lineHeightPercent = 0;
           } else if (s.valueSetter) {
             s.valueSetter(static_cast<uint8_t>(val));
           }
@@ -1785,15 +2242,9 @@ void CrossPointWebServer::handleGetOpdsServers() const {
     doc["name"] = servers[i].name;
     doc["url"] = servers[i].url;
     doc["username"] = servers[i].username;
-    // Never expose passwords over the API — only indicate whether one is set
+    // Never expose passwords over the API â€” only indicate whether one is set
     doc["hasPassword"] = !servers[i].password.empty();
-    // Header values may hold secrets (e.g. an auth proxy token) — same treatment as passwords
-    JsonArray headersArr = doc["headers"].to<JsonArray>();
-    for (const auto& header : servers[i].customHeaders) {
-      JsonObject h = headersArr.add<JsonObject>();
-      h["name"] = header.name;
-      h["hasValue"] = !header.value.empty();
-    }
+    doc["filenameFormat"] = servers[i].filenameFormat;
 
     const size_t written = serializeJson(doc, output, outputSize);
     if (written >= outputSize) continue;
@@ -1825,18 +2276,27 @@ void CrossPointWebServer::handlePostOpdsServer() {
   }
 
   OpdsServer opdsServer;
+  const bool hasFilenameFormat = doc.as<JsonObjectConst>().containsKey("filenameFormat");
+  if (hasFilenameFormat) {
+    const auto value = doc["filenameFormat"];
+    if (!value.is<unsigned>() || (value.as<unsigned>() >= 3 && value.as<unsigned>() != OpdsServer::INHERIT_FILENAME)) {
+      server->send(400, "text/plain", "Invalid filename format");
+      return;
+    }
+    opdsServer.filenameFormat = static_cast<uint8_t>(value.as<unsigned>());
+  }
   opdsServer.name = doc["name"] | std::string("");
   opdsServer.url = doc["url"] | std::string("");
   opdsServer.username = doc["username"] | std::string("");
 
   // The password field is optional in the JSON payload. When absent (vs. present but empty),
-  // we preserve the existing password — the web UI omits it when the user hasn't changed it.
+  // we preserve the existing password â€” the web UI omits it when the user hasn't changed it.
   bool hasPasswordField = doc["password"].is<const char*>() || doc["password"].is<std::string>();
   std::string password = doc["password"] | std::string("");
 
   // Custom headers: the "headers" array is optional and, when present, is expected to have
   // one entry per slot. Each entry's "value" key is optional the same way "password" is above
-  // — absent means preserve that slot's existing value on update.
+  // â€” absent means preserve that slot's existing value on update.
   bool hasHeadersField = doc["headers"].is<JsonArrayConst>();
   std::array<std::string, OpdsServer::MAX_CUSTOM_HEADERS> headerNames;
   std::array<bool, OpdsServer::MAX_CUSTOM_HEADERS> headerValueProvided{};
@@ -1860,26 +2320,19 @@ void CrossPointWebServer::handlePostOpdsServer() {
     }
     const auto* existing = OPDS_STORE.getServer(static_cast<size_t>(idx));
     // Preserve existing password if not explicitly provided
-    if (!hasPasswordField && existing) password = existing->password;
-    opdsServer.password = password;
-
-    for (size_t i = 0; i < OpdsServer::MAX_CUSTOM_HEADERS; i++) {
-      if (hasHeadersField) {
-        opdsServer.customHeaders[i].name = headerNames[i];
-        if (headerNames[i].empty()) {
-          // An empty name clears the slot outright — never leave a stale value
-          // paired with no name, even if the payload omitted "value".
-          opdsServer.customHeaders[i].value.clear();
-        } else {
-          opdsServer.customHeaders[i].value =
-              headerValueProvided[i] ? headerValues[i] : (existing ? existing->customHeaders[i].value : std::string());
-        }
-      } else if (existing) {
-        opdsServer.customHeaders[i] = existing->customHeaders[i];
-      }
+    if (!hasFilenameFormat) {
+      const auto* existing = OPDS_STORE.getServer(static_cast<size_t>(idx));
+      if (existing) opdsServer.filenameFormat = existing->filenameFormat;
     }
-
-    OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer);
+    if (!hasPasswordField) {
+      const auto* existing = OPDS_STORE.getServer(static_cast<size_t>(idx));
+      if (existing) password = existing->password;
+    }
+    opdsServer.password = password;
+    if (!OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer)) {
+      server->send(500, "text/plain", "Could not save server");
+      return;
+    }
     LOG_DBG("WEB", "Updated OPDS server at index %d", idx);
   } else {
     opdsServer.password = password;
@@ -1950,7 +2403,7 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
     doc.clear();
     doc["index"] = i;
     doc["ssid"] = credentials[i].ssid;
-    // Never expose Wi-Fi passwords over the API — only indicate whether one is set
+    // Never expose Wi-Fi passwords over the API â€” only indicate whether one is set
     doc["hasPassword"] = credentials[i].hasPassword;
     doc["isLastConnected"] = credentials[i].isLastConnected;
 
@@ -2671,7 +3124,7 @@ void CrossPointWebServer::handleFetch() {
     http.setUserAgent("CrossPoint");
     // The SecureNet transport ships no CA bundle, so peer verification always
     // fails (wolfSSL -188); skip it like HttpDownloader does. Traffic stays
-    // TLS-encrypted, just unauthenticated — matching the prior library-lending flow.
+    // TLS-encrypted, just unauthenticated â€” matching the prior library-lending flow.
     http.setInsecure();
     // Some delivery servers assemble books on the fly and can stall mid-body
     // while packaging; the default 15s no-data timeout truncates those downloads.
@@ -3153,6 +3606,7 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
             wsLastCompleteAt = millis();
             LOG_DBG("WS", "Zero-byte upload complete: %s", filePath.c_str());
             clearBookCache(filePath.c_str());
+            sleepImageChanged(filePath.c_str());
             if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
             wsServer->sendTXT(num, "DONE");
             wsLastProgressSent = 0;
@@ -3223,6 +3677,7 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
         if (!filePath.endsWith("/")) filePath += "/";
         filePath += wsUploadFileName;
         clearBookCache(filePath.c_str());
+        sleepImageChanged(filePath.c_str());
         if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
 
         wsServer->sendTXT(num, "DONE");

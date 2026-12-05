@@ -3,6 +3,7 @@
   "version": "11.3.2",
   "description": "Vendored miniz (tinfl inflate only) + InflateStream wrapper",
   "build": {
+    "extraScript": "../Epub/size_optimization.py",
     "srcDir": "src",
     "includeDir": "src"
   }

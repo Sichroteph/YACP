@@ -1,6 +1,13 @@
 #include <ClippingStore.h>
+#include <CredentialIntegrity.h>
 #include <HalStorage.h>
 #include <gtest/gtest.h>
+
+#include "util/BookPathMove.h"
+
+// The device simulator covers the real storage paths and destination lookup.
+bool BookPathMove::matchesLegacyReadMove(const std::string&, const std::string&) { return false; }
+std::string BookPathMove::legacyReadDestination(const std::string&) { return {}; }
 
 namespace {
 using Result = ClippingStore::AddResult;
@@ -12,7 +19,110 @@ std::string storePath() {
     if (path.ends_with(".bin")) return path;
   return "";
 }
+template <typename Number>
+void appendNumber(std::string& bytes, const Number number) {
+  bytes.append(reinterpret_cast<const char*>(&number), sizeof(number));
+}
+void appendText(std::string& bytes, const std::string& text) {
+  appendNumber(bytes, static_cast<uint32_t>(text.size()));
+  bytes += text;
+}
+std::string legacyStore(const std::string& path, const std::initializer_list<std::string> excerpts) {
+  std::string bytes(1, '\1');
+  appendNumber(bytes, static_cast<uint16_t>(excerpts.size()));
+  appendText(bytes, "Book");
+  appendText(bytes, "Author");
+  appendText(bytes, path);
+  uint16_t page = 0;
+  for (const auto& text : excerpts) {
+    for (const uint16_t value : std::array<uint16_t, 8>{0, page, page, 5, 0, 0, 1, 0}) appendNumber(bytes, value);
+    appendNumber(bytes, uint32_t{1234567890});
+    bytes += "Legacy chapter";
+    bytes.append(CLIPPING_CHAPTER_TITLE_MAX - sizeof("Legacy chapter") + 1, '\0');
+    appendText(bytes, text);
+    ++page;
+  }
+  return bytes;
+}
+std::string archiveLegacy(const std::string& path, const std::string& bytes) {
+  const std::string archive = "/.yacp-migration-v1/original/clippings/epub_" +
+                              std::to_string(credential_integrity::crc32(path)) + ".bin";
+  fake::add("/.yacp-migration-v1/complete", "YACPMIG\1");
+  fake::add(archive, bytes);
+  return archive;
+}
+std::string excerpt(const ClippingStore& store, const size_t index) {
+  std::string text;
+  EXPECT_TRUE(store.readClippingText(index, text));
+  return text;
+}
 }  // namespace
+
+TEST(ClippingStore, ImportsArchivedTextOnceAndRetainsNoUntrustedAnchor) {
+  fake::reset();
+  const std::string book = "/book.epub";
+  const auto original = legacyStore(book, {"Original excerpt", "Another excerpt"});
+  const auto archive = archiveLegacy(book, original);
+  ClippingStore store;
+  ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+  ASSERT_EQ(store.clippingCount(), 2u);
+  EXPECT_EQ(excerpt(store, 0), "Original excerpt");
+  EXPECT_EQ(excerpt(store, 1), "Another excerpt");
+  EXPECT_EQ(store.clippingAt(0)->startOffset, UINT32_MAX);
+  EXPECT_EQ(store.clippingAt(0)->layoutSignature, 0u);
+  EXPECT_FALSE(clippingContainsWord(*store.clippingAt(0), 0, 0, 5, 1, 0, 0, 5));
+  store.unload();
+  ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+  ASSERT_EQ(store.clippingCount(), 2u);
+  ASSERT_TRUE(store.removeClippingAt(1));
+  ASSERT_TRUE(store.removeClippingAt(0));
+  store.unload();
+  ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+  EXPECT_EQ(store.clippingCount(), 0u);
+  EXPECT_EQ(fake::files.at(archive)->bytes, (std::vector<uint8_t>{original.begin(), original.end()}));
+}
+
+TEST(ClippingStore, ResumingMigrationPairsDuplicateExcerptsOneToOne) {
+  fake::reset();
+  const std::string book = "/book.epub";
+  ClippingStore store;
+  ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+  ASSERT_EQ(add(store, "Recreated excerpt"), Result::Added);
+  ASSERT_EQ(add(store, "New excerpt"), Result::Added);
+  store.unload();
+  archiveLegacy(book, legacyStore(book, {"Recreated excerpt", "Recreated excerpt", "Old excerpt"}));
+  ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+  ASSERT_EQ(store.clippingCount(), 4u);
+  EXPECT_EQ(excerpt(store, 0), "Recreated excerpt");
+  EXPECT_EQ(store.clippingAt(0)->startOffset, 0u);
+  EXPECT_EQ(excerpt(store, 1), "New excerpt");
+  EXPECT_EQ(excerpt(store, 2), "Recreated excerpt");
+  EXPECT_EQ(excerpt(store, 3), "Old excerpt");
+}
+
+TEST(ClippingStore, RetriesInterruptedImportWithoutChangingActiveExcerpts) {
+  for (const int failure : {0, 1, 2}) {
+    fake::reset();
+    const std::string book = "/book.epub";
+    ClippingStore store;
+    ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+    ASSERT_EQ(add(store, "Existing native excerpt"), Result::Added);
+    store.unload();
+    const auto active = storePath();
+    const auto before = fake::files.at(active)->bytes;
+    archiveLegacy(book, legacyStore(book, {"Original excerpt"}));
+    if (failure < 2) fake::failRename = failure;
+    else fake::failClosePath = active + ".tmp";
+    ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+    ASSERT_EQ(store.clippingCount(), 1u);
+    EXPECT_EQ(fake::files.at(active)->bytes, before);
+    EXPECT_EQ(excerpt(store, 0), "Existing native excerpt");
+    store.unload();
+    ASSERT_TRUE(store.loadForBook(book, "Book", "Author", "epub"));
+    ASSERT_EQ(store.clippingCount(), 2u);
+    EXPECT_EQ(excerpt(store, 1), "Original excerpt");
+  }
+}
 
 TEST(ClippingStore, FailedLoadCannotPublishOrOverwriteValidPrefix) {
   fake::reset();

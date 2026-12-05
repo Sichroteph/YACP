@@ -48,8 +48,15 @@ class UITheme {
   void setTheme(CrossPointSettings::UI_THEME type);
   static std::string getCoverThumbPath(std::string coverBmpPath, int coverHeight);
   static UIIcon getFileIcon(const std::string& filename);
-  static int getStatusBarHeight();
+  static bool hasSplitReaderStatus();
+  static int getStatusBarHeight(bool allowSplit = false);
   static int getProgressBarHeight();
+  static int getTopProgressBarHeight();
+  static bool pinReaderTopProgressBarToScreenEdge();
+  static int getReaderTopClockOffset();
+  static int getReaderTopClockHeight(const GfxRenderer& renderer);
+  static int getEpubTopChromeHeight(const GfxRenderer& renderer);
+  static int getReaderTopInset(const GfxRenderer& renderer, int viewableTop);
   static int getReaderStatusBarHeight();
 
  private:

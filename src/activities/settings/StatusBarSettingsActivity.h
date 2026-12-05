@@ -9,9 +9,8 @@ class StatusBarSettingsActivity final : public UiListActivity {
  public:
   explicit StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
-  // Must equal ITEM_COUNT in the .cpp (static_assert'd there) — the max
-  // possible row count (RTC-equipped devices show all of them).
-  static constexpr int MAX_STATUS_BAR_ITEMS = 8;
+  // Must equal ITEM_COUNT in the .cpp. This is the maximum visible row count.
+  static constexpr int MAX_STATUS_BAR_ITEMS = 12;
 
   void onEnter() override;
   void render(RenderLock&&) override;
@@ -19,8 +18,9 @@ class StatusBarSettingsActivity final : public UiListActivity {
  private:
   OptionPopup optionPopup;
 
-  // Decided in onEnter() based on halClock.isAvailable() so clock entries are hidden on X4.
+  // Visible rows are selected on entry according to hardware support.
   int visibleItemCount = 0;
+  uint8_t visibleItems_[MAX_STATUS_BAR_ITEMS]{};
 
   int listCount() const override { return visibleItemCount; }
   void buildScreen(UiScreen& screen) override;

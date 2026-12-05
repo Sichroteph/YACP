@@ -1,0 +1,8 @@
+{
+  "name": "KOReaderSync",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "extraScript": "../Epub/size_optimization.py"
+  }
+}

@@ -141,6 +141,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();
+  uint64_t missingPinnedSignature() const;
   // Direction-space translation of the matched rows. Call on sort toggles.
   void refreshOverlap();
 

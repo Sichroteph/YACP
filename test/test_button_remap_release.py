@@ -34,6 +34,8 @@ constexpr uint8_t kRoleCount = 4;
 struct Settings {
   enum { FRONT_HW_BACK, FRONT_HW_CONFIRM, FRONT_HW_LEFT, FRONT_HW_RIGHT };
   int frontButtonBack = 1, frontButtonConfirm = 0, frontButtonLeft = 3, frontButtonRight = 2;
+  int readerFrontButtonsEnabled = 1;
+  int readerFrontButtonBack = 2, readerFrontButtonConfirm = 3, readerFrontButtonLeft = 0, readerFrontButtonRight = 1;
   int saves = 0;
   void saveToFile() { ++saves; }
 } SETTINGS;
@@ -50,6 +52,7 @@ struct MappedInputManager {
 struct ButtonRemapActivity {
 """ + exit_action + r"""
   ExitAction exitAction = ExitAction::None;
+  bool readerMode = false;
   uint8_t currentStep = 0;
   uint8_t tempMapping[4] = {255, 255, 255, 255};
   unsigned long errorUntil = 0;
@@ -72,6 +75,29 @@ void expectMapping(int back, int confirm, int left, int right) {
 }
 int main() {
   using Button = MappedInputManager::Button;
+
+  // Saving and resetting the reader profile must preserve the general mapping.
+  for (const bool reset : {false,true}) {
+    SETTINGS = Settings{};
+    ButtonRemapActivity reader;
+    reader.readerMode = true;
+    reader.tempMapping[0]=3; reader.tempMapping[1]=2;
+    reader.tempMapping[2]=1; reader.tempMapping[3]=0;
+    reader.exitAction = reset ? ButtonRemapActivity::ExitAction::Reset : ButtonRemapActivity::ExitAction::Save;
+    reader.mappedInput.held[int(Button::Back)] = true;
+    reader.loop();
+    assert(reader.finishes==0 && SETTINGS.saves==0);
+    reader.mappedInput.held[int(Button::Back)] = false;
+    reader.loop();
+    assert(reader.finishes==1 && SETTINGS.saves==1);
+    expectMapping(1,0,3,2);
+    assert(SETTINGS.readerFrontButtonsEnabled==!reset);
+    assert(SETTINGS.readerFrontButtonBack==(reset?0:3));
+    assert(SETTINGS.readerFrontButtonConfirm==(reset?1:2));
+    assert(SETTINGS.readerFrontButtonLeft==(reset?2:1));
+    assert(SETTINGS.readerFrontButtonRight==(reset?3:0));
+  }
+
   for (const auto side : {Button::Up, Button::Down}) {
     SETTINGS = Settings{};
     ButtonRemapActivity wizard;
@@ -186,7 +212,7 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="button-remap-release-") as directory:
     path = Path(directory)
     (path / "test.cpp").write_text(harness)
-    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+    subprocess.run(["c++", "-std=c++17", "-fsanitize=address,undefined", "-Wall", "-Wextra", "-Werror",
                     str(path / "test.cpp"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)
 print("Button remapping release tests passed")

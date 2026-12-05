@@ -22,6 +22,7 @@ class OtaUpdateActivity : public Activity {
   State state = WIFI_SELECTION;
   unsigned int lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
   OtaUpdater updater;
+  const OtaUpdater::Channel channel;
   // Optional detail line shown under the generic "Update failed" heading.
   // Points into the i18n string table (flash-resident, so no lifetime concern);
   // nullptr means no extra detail.
@@ -34,8 +35,9 @@ class OtaUpdateActivity : public Activity {
   void runUpdateInstall();
 
  public:
-  explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("OtaUpdate", renderer, mappedInput), updater() {}
+  explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                             OtaUpdater::Channel channel = OtaUpdater::Channel::Stable)
+      : Activity("OtaUpdate", renderer, mappedInput), channel(channel) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

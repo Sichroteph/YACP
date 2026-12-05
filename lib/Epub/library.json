@@ -1,0 +1,8 @@
+{
+  "name": "Epub",
+  "build": {
+    "srcDir": ".",
+    "includeDir": ".",
+    "extraScript": "size_optimization.py"
+  }
+}

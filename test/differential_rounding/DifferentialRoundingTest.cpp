@@ -507,6 +507,7 @@ TEST(EpdFont, MissingTurnedCommaUsesQuoteAndNativeGlyphWins) {
   data.intervals = intervals + 1;
   data.intervalCount = 1;
   const EpdFont font(&data);
+  EpdGlyph scratch;
   EXPECT_EQ(font.getGlyph(0x02BB, scratch), &glyphs[1]);
   data.intervals = intervals;
   data.intervalCount = 2;

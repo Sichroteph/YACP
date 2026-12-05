@@ -1,301 +1,374 @@
-# CrossPoint Reader
+<p align="center">
+  <img src="docs/images/yacp/logo.png" alt="YACP continuous reading path logo" width="144">
+</p>
 
-[![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
+<h1 align="center">YACP</h1>
 
-CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
+<p align="center"><em>Yet Another CrossPoint.</em></p>
 
-### Now running on:
+YACP is a personal, opinionated firmware for Xteink X3 and X4 readers. It is built for my own use and is primarily
+concerned with getting back into the current book quickly, avoiding unrelated SD-card work on that path, and improving
+battery and rendering efficiency. Reading statistics and a small autonomy view complement that focus.
 
-- **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
-- **ESP32C61-based** OnePage Reader
+YACP is built for one primary path: open a book, keep the reader responsive, use as little battery and incidental work
+as practical, and read sequentially until the book is finished.
 
-Check [our Devices page](https://crosspointreader.com/devices) for the full list.
+[Download the latest release](https://github.com/Sichroteph/YACP/releases/latest) |
+[Build status](https://github.com/Sichroteph/YACP/actions/workflows/ci.yml)
 
-![CrossPoint Reader running on Xteink device](./docs/images/cover.jpg)
+Development spans power handling, rendering, storage, memory use, and simulator validation. Releases have no fixed
+cadence.
 
-> If you're planning to buy an Xteink device, consider purchasing an **X3/X4 Developer Edition** through https://crosspointreader.com. CrossPoint receives a small share of each sale, helping fund development costs.
+YACP is designed to use less energy and perform less incidental work than its baseline, but it does not publish a
+measured battery-life claim yet. Long-running current analysis continues until repeatable hardware measurements are
+available.
 
-## What can CrossPoint do?
+## Back to your book
 
-- **Reader engine**: EPUB 2/3 rendering with embedded-style option, image handling, hyphenation, kerning, adaptive table layouts, native CJK ruby annotations, chapter navigation, footnotes, bookmarks, dictionary lookups ([StarDict](docs/dictionary.md)), go-to-percent, auto page turn, orientation control, focus reading, KOReader progress sync and more.
+See the X3 and X4 Pro return to the page after sleep in real time.
 
-- **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`.
+<table width="448"><tr><td width="448">
 
-- **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
+https://github.com/user-attachments/assets/a6311005-3c9c-4c7f-bdca-b528743e2e34
 
-- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+</td></tr></table>
 
-- **Screenshots.**
+## Direction
 
-- **Custom fonts**: install your favorite fonts on the SD card.
+In order, YACP aims to:
 
-- **Tilt page turn (X3 and Sticky)**.
+1. reduce energy used while a book is open and waiting for input;
+2. remove unnecessary CPU, display, SD-card, network, and allocation work;
+3. keep page turns, chapter changes, resume, and rendering responsive;
+4. remain predictable on an ESP32-C3 with no PSRAM;
+5. retain a few personally useful features, especially reading statistics.
 
-- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+Current optimizations primarily target long sequential reading sessions, Quick Resume after automatic sleep, built-in
+fonts, and infrequent settings changes. Features that add no work to this path can remain available.
 
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+## Origin
 
-- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
+YACP starts from [CrossInk 1.4.0](https://github.com/uxjulia/CrossInk), itself based on
+[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader). It keeps the compatible architecture,
+storage layout, EPUB work, and broad reader baseline, then applies a smaller set of defaults and optimizations.
 
-- **Wireless workflows**:
-  
-  - File transfer web UI
-  - EPUB Optimizer
-  - Web settings UI/API (edit many device settings from browser)
-  - WebSocket fast uploads
-  - WebDAV handler
-  - AP mode (hotspot) and STA mode (join existing Wi-Fi), both with QR helpers
-  - Calibre wireless connect flow
-  - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
-  - OTA update checks and installs from GitHub releases
+Ideas from CrossPoint, CrossInk, and other Xteink firmware projects are reviewed regularly and adapted when they fit
+YACP's focus on efficiency, reliability, or responsiveness.
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
+## The YACP theme
 
-- **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
+The custom YACP Home is a rounded, typographic reading surface inspired by RoundedRaff. It focuses on one current
+book, showing its title, author, progress, reading time, and estimated time left.
 
-- **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
+<p align="center">
+  <img src="docs/images/yacp/media/home-switcher.gif"
+       alt="YACP Home switching between Alice in Wonderland at 46 percent and Sherlock Holmes at 24 percent"
+       width="300">
+  <br>
+  <sub><strong>YACP default:</strong> Previous &middot; Next &middot; Read &middot; Menu</sub>
+</p>
 
-### Coming soon:
+Home also acts as a lightweight book switcher. The Left and Right buttons move through the valid recent-book list
+while the title, author, progress, and reading statistics update in place; the library never needs to open. Confirm
+resumes whichever book is currently shown. At either end of the list, the unavailable direction is blank and does
+nothing.
 
-- More themes.
+The design choices are functional:
 
-- Much more! stay tuned.
+- no cover loading, thumbnail generation, EPUB opening, or Home cover cache;
+- Confirm resumes the current book directly;
+- Left and Right switch directly to the previous or next valid recent book;
+- Recent Books, Reading Stats, Autonomy, OPDS, transfer, and settings remain in the secondary menu;
+- optional catalogue and statistics probes run only when their screen is requested;
+- the first Home render uses one full refresh to clear ghosting from the gray card, then navigation uses fast
+  refreshes;
+- the centered pale-gray YACP mark reuses the existing 1-bit asset, with no duplicated bitmap, SD access, or runtime
+  allocation.
 
----
+Real page text is not reconstructed merely to decorate Home because that would add SD reads, deserialization, and
+memory use. Other inherited themes remain available because an inactive theme has no reading-path cost.
 
-## USB-locked devices (Xteink Unlocker)
+After each firmware update, YACP offers its recommended `Left, Right, Confirm, Back` profile—the layout demonstrated
+above—the familiar CrossInk profile, or preservation of every current setting. Upgrades preselect the safe
+keep-current choice, while a fresh installation recommends YACP.
 
-Some Xteink units purchased from third-party stores (e.g. AliExpress) ship with USB flashing locked from the factory.
-If your device is locked, you will need to use the **Xteink Unlocker** tool available at
-https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
+## Implemented direction
 
-**You do not need this tool if you bought your device directly from xteink.com.** Those units are not locked.
+### Faster X3 wake and lower-I/O sleep
 
-**Not sure if your device is locked?** Power it on, connect the USB-C cable, and try flashing via the web flasher first (see
-[Install firmware](#install-firmware) below). If the browser's serial device picker does not show your device, try a different
-USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
-
-> ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
-> **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
-> Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
-> stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
-> the firmware you flashed doesn't support OTA, **there is no way out**.
-
-## Install firmware
-
-### Web installer (recommended)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Go to https://crosspointreader.com/#flash-tools, select your device (X3, X4, Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono), and choose an official CrossPoint release.
-
-### Web installer (specific version)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Download the firmware file for your device from [Releases](https://github.com/crosspoint-reader/crosspoint-reader/releases), or compile yourself.
-3. Go to https://crosspointreader.com/#flash-tools, select your device, click "Custom .bin" and upload the firmware file.
-
-### Revert to Official Firmware
-
-To revert to the official firmware, you can also flash the latest official firmware using https://crosspointreader.com/#flash-tools.
-
-### Command line
-
-1. Install [`esptool`](https://github.com/espressif/esptool):
-
-```bash
-pip install esptool
-```
-
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
-
-```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
-```
-
-5. Flash an X3 or X4:
-
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
-
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
-
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
-
-### Manual
-
-See [Development quick start](#development-quick-start) below.
-
----
-
-## Custom SD-card fonts
-
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
-
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
-
-To make `.cpfont` files:
-
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
-
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
-
----
-
-## Documentation
-
-- [User Guide](./USER_GUIDE.md)
-- [Web server usage](./docs/webserver.md)
-- [Web server endpoints](./docs/webserver-endpoints.md)
-- [Project scope](./SCOPE.md)
-- [Contributing docs](./docs/contributing/README.md)
-- [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
-
----
-
-## Development quick start
-
-### Prerequisites
-
-- [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
-- Python 3.8+
-- `clang-format` 21
-- USB-C cable supporting data transfer
-
-### Setup
-
-```bash
-git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader
-cd crosspoint-reader
-
-# if cloned without --recursive:
-git submodule update --init --recursive
-```
-
-### Nix/NixOS
-
-Nix/NixOS users can enter the development shell with either `nix develop` (flakes) or `nix-shell`:
-
-```bash
-nix develop -f nix
-# or
-nix-shell nix
-```
-
-To flash a connected ESP32-C3 device, enable PlatformIO's udev rules in your NixOS configuration:
-
-```nix
-services.udev.packages = with pkgs; [ platformio-core.udev ];
-```
-
-After rebuilding the system configuration, reconnect the device or reload udev rules.
-
-### Build / flash / monitor
-
-```bash
-pio run --target upload
-```
-
-### Contributor pre-PR checks
-
-```bash
-./bin/clang-format-fix
-pio check -e default
-pio run -e default
-```
-
-### Debugging
-
-After flashing the new features, it’s recommended to capture detailed logs from the serial port.
-
-First, make sure all required Python packages are installed:
-
-```python
-python3 -m pip install pyserial colorama matplotlib
-```
-
-After that run the script:
+The normal X3 reading cycle is treated as a fast path: wake, restore the current page, and go back to sleep without
+starting unrelated subsystems or touching SD-card files that do not help display that page. An ESP32 deep-sleep wake is
+a fresh boot, so startup work removed here directly reduces the time needed to resume a book. This is the normal Quick
+Resume behavior rather than an optional performance mode.
+
+| Stage | Work avoided or deferred | Practical effect |
+| --- | --- | --- |
+| Battery-powered boot | USB CDC starts only when a cable is detected or Home is opened | Removes the fixed 250 ms USB enumeration wait from the normal X3 wake |
+| Boot-button detection | Two stable physical samples 8 ms apart replace the roughly 500 ms settling wait | Removes about another 492 ms of fixed startup delay while retaining chord detection |
+| Direct book resume | The retained framebuffer is reused; a valid cached EPUB section is prepared without rendering the visible page again | The existing reading page remains visible and becomes interactive sooner |
+| SD-card work at resume | The redundant reader-entry state write and recent-book update are skipped; Recent Books, OPDS, and KOReader credentials load only on first use; page metadata such as footnotes waits until requested | Avoids unrelated SD reads and writes on the common path back into the book |
+| Return to sleep | An identical same-day automatic statistics backup is not rewritten, and the panel controller switches off as soon as its localized refresh completes | Avoids an unnecessary SD rewrite and stops powering the display electronics earlier |
+
+These changes reduce, rather than eliminate, SD activity: progress, statistics, the cached section, and the state writes
+that protect against a failed-resume boot loop remain. A stale or missing EPUB cache also keeps the normal render and
+indexing fallback.
+
+The visual path is optimized at the same time. Automatic sleep defaults to Quick Resume, the X3 avoids the full-screen
+black synchronization pass, and the small wake marker is removed with a localized no-flash update. Waking from an
+image-based sleep screen restores the pre-sleep framebuffer instead of displaying the normal splash.
+
+The rest of the reading loop follows the same principle:
+
+- X3 stays awake at 10 MHz between unchanged 50 ms button polls. ESP light sleep is avoided because it can drop the
+  power latch and prevent a button wake.
+- A detected button edge receives a prompt confirmation sample without increasing the continuous polling rate.
+- USB checks are rate limited, and the CPU can return to the lower frequency while the e-ink controller is busy.
+- EPUB, TXT, and XTC progress writes are debounced, then flushed on normal reader exit.
+- Either side button can optionally turn back one page on a long press without changing its normal short-press page
+  direction; one hold triggers one turn and must be released before another.
+
+One hardware recording per configuration produced the following indicative wake timings, measured from the physical
+Power click until the loading dots were replaced by the battery indicator (approximately +/- 0.1 s):
+
+| Wake path | Updated firmware | Previous firmware | Difference |
+| --- | ---: | ---: | ---: |
+| Quick Resume to retained page | ~1.3 s | ~1.8 s | ~0.5 s faster (~27% less delay) |
+| Cover sleep image to reader | ~2.8 s | ~3.4 s | ~0.6 s faster (~19% less delay) |
+
+These single-run observations are not a formal benchmark or a battery-life claim. The implementation removes about
+742 ms of fixed X3 startup waits, but some of that time overlaps other startup work and should not be added directly to
+the end-to-end figures.
+
+<p align="center">
+  <img src="docs/media/YACP-x3-faster-cover-wake-preview.gif"
+       alt="An X3 waking from a book-cover sleep image into the current reading page"
+       width="480">
+  <br>
+  <sub>GIF preview of the latest X3 Cover-wake recording from the hardware test session.</sub>
+</p>
+
+Boot chords use physical button positions, so custom reader mappings do not change them:
+
+| Hold while pressing Power | Result | Devices |
+| --- | --- | --- |
+| Front button No. 1 (leftmost in portrait) | Safe Home: bypass Quick Resume and open through the normal splash and Home path | X3 |
+| Left side button | Firmware update | X3 and X4 |
+| Right side button | Join Network / File Transfer | X3 and X4 |
+
+The earlier X3 before-and-after recording below documents the removal of full-screen Quick Resume flashes. It is
+separate from the current wake-timing recording above:
+
+<video src="https://github.com/user-attachments/assets/a3de8027-e6e2-45ea-9f48-99801f550def" controls></video>
+
+### Magic Flash compatibility
+
+Magic Flash is available on the X3. On the original X4 and X4 Pro, it requires a UC8279 display with LUT variant `0x68`.
+Original X4 units with an SSD1677 use Classic refresh automatically. Check your display controller under **About > Display Controller**.
+
+### No-flash X3 screen maintenance (original implementation)
+
+Periodic screen maintenance can use the X3 OEM black-and-white reinforcement waveform instead of a flashing full
+refresh. The reinforcement is the page turn itself, not a second display update, so unchanged black and white pixels
+are settled without a full-screen flash. It can run every 1, 5, 10, 15, 30, or 60 pages, or periodic maintenance can
+be disabled.
+
+Text-only EPUB and TXT pages remain eligible when font anti-aliasing is enabled: dense stroke pixels stay black while
+only lighter edge pixels use gray. Required cleanup remains conservative. Pages containing images, indexing and popup
+residue, wake and sleep transitions, manual full refreshes, and non-X3 devices continue to use the full-refresh path.
+
+The release demonstration compares the previous behavior with the new waveform over the same ten-second reading
+sequence. The same video adjustments are applied to both clips to make faint ghosting easier to see.
+
+<video src="https://github.com/user-attachments/assets/06bacfcf-597c-4017-9074-67e3561071f8"
+       controls></video>
+
+[Open the no-flash screen-maintenance comparison](https://github.com/Sichroteph/YACP/releases/download/v1.4.0-yacp.155/YACP-ghosting-before-after.mp4)
+
+### Rendering and storage
+
+- Text antialiasing is enabled by default for fresh settings; existing saved preferences are preserved.
+- Lexend Deca and Bitter are the normal built-in fonts.
+- SD-card fonts remain available, but discovery, catalogue allocation, and file access begin only after explicit
+  selection or font management. Temporary load failures use a built-in fallback without erasing the saved choice.
+- The next EPUB chapter is prepared near the end of the current chapter, including one-page chapters and direct
+  jumps to the last page. Memory guards can skip the work, and a prepared marker prevents repeated SD probes.
+- Grayscale rendering reuses one bounded strip buffer per loaded section and releases it before chapter indexing.
+- Existing low-memory EPUB fallbacks remain available for difficult books.
+
+### Wi-Fi and transfer
+
+With several saved networks, Join Network scans once and sorts the visible saved SSIDs by signal strength. If the
+strongest candidate cannot connect, YACP silently tries the next one instead of showing an error and asking whether to
+forget valid credentials. The scan's channel and BSSID are passed into the connection attempt, avoiding a second scan
+inside the Wi-Fi driver. A single saved network keeps the faster direct path, and `Show` interrupts automatic attempts
+when the full network list is wanted immediately.
+
+<p align="center">
+  <img src="docs/media/YACP-wifi-multi-network-before-after.gif"
+       alt="Previous and updated saved Wi-Fi selection paths when the last-used network is unavailable"
+       width="760">
+  <br>
+  <sub>The updated path advances through available saved networks without an error or credential-deletion prompt.</sub>
+</p>
+
+### Adaptive images and sleep galleries
+
+Sleep images use adaptive tonal analysis before four-level dithering. A fixed mapping can wash out highlights or
+collapse useful midtones when the source occupies an unusual tonal range; analyzing each image first makes better use
+of the shades the panel can physically display.
+
+<p align="center">
+  <img src="https://github.com/Sichroteph/YACP/releases/download/v1.5.0-yacp/YACP-sleep-image-before-after.jpg"
+       alt="Four real-device before and after comparisons of YACP adaptive grayscale sleep-image rendering"
+       width="760">
+  <br>
+  <sub>The same source images rendered with the previous and adaptive mappings on a real X3.</sub>
+</p>
+
+Prepared images can be attached to a particular book or kept in the global sleep-image collection. When several are
+available for the current book, YACP rotates them without immediately repeating the previous choice. Converted planes
+are cached on the SD card and reused while the source remains unchanged. Percentile selection rounds tiny sample sets
+up to a valid source pixel, so the adaptive mapping also remains defined for very small images.
+
+The browser workflow can crop an image, resize it for X3 or X4, preview the actual four-level conversion, adjust its
+thresholds, and upload the reader-ready BMP. A dedicated Sleep Images page manages the global collection and one
+selected book gallery without exposing their hidden storage folders.
+
+https://github.com/user-attachments/assets/9954121c-3b27-4330-a455-f3d60a4063e7
+
+<p align="center">
+  <sub>Complete workflow: see the per-book result on the reader, then prepare and attach an image from the browser.
+  <a href="https://github.com/Sichroteph/YACP/releases/download/v1.5.0-yacp/YACP-sleep-images-overview.mp4">Download the original-quality video.</a></sub>
+</p>
+
+### Reading statistics
+
+The first Reading Stats view combines the current book summary and this device's all-time figures on one screen,
+making the most useful numbers readable without moving between two separate panels.
+
+Reading Rhythm shows daily intensity, weekly reading time, reading days, and current and best streaks over the latest
+12 months. Its daily history remains separate from the existing synchronized totals.
+
+Crossing the real end of an EPUB or XTC completes it automatically. Leaving from its final page or while its rounded
+progress reads 100% asks for confirmation instead, so a direct jump or trailing material cannot silently finish the
+book. The first completion date stays unchanged when the book is reopened or reread.
+
+Finishing a new book opens a Reading Achievement screen with its reading time, sessions, average session, favorite
+reading period, reading span, completed-book count, and total reading time on the device. The following Finished Books
+view keeps the 32 most recently completed books in a bounded SD index and groups them by finish month, showing each
+month's book count, reading time, titles, and authors. Existing installations recover completed entries from their
+recent-books list without scanning the entire SD card. Opening Reading Stats also reconciles a completed book's
+persistent dates and author with its retained entry, so legacy entries repair themselves without a fake edit.
+Opening the view from a long-press OK shortcut consumes the originating button release once, so that release cannot
+immediately close the statistics screen again.
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/yacp/media/reading-achievement.png"
+           alt="YACP Reading Achievement page shown after finishing Dune"
+           width="264">
+    </td>
+    <td align="center">
+      <img src="docs/images/yacp/media/finished-books.png"
+           alt="YACP Books Finished history populated with deterministic sample books"
+           width="264">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Reading Achievement</td>
+    <td align="center">Books Finished</td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/images/yacp/media/reading-stats.png"
+           alt="YACP Reading Stats summary combining the current book and this device on one screen"
+           width="264">
+    </td>
+    <td align="center">
+      <img src="docs/images/yacp/media/reading-rhythm.png"
+           alt="Reading Rhythm rendered by the X3 simulator"
+           width="264">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Reading Stats summary</td>
+    <td align="center">Reading Rhythm</td>
+  </tr>
+</table>
+
+These screenshots use deterministic generated data and contain no personal history. Reproduction commands are in the
+[simulator guide](docs/simulator.md).
+
+### Autonomy
+
+Autonomy relates battery level to active use. It records one coarse point for each 5 percentage-point drop during the
+existing transition to sleep, reuses a cached battery value when possible, and stores at most 21 points in 96 bytes.
+It also counts successfully displayed EPUB, TXT, and XTC reader pages during the current battery cycle, in both
+directions. The count is updated in RAM and persisted with the existing sleep-state save, so it adds no per-page SD
+write, timer, or periodic wake-up. X3 users doing power measurements can optionally add average battery current in mA
+to the reader status bar with the `Battery Current` setting.
+
+<p align="center">
+  <img src="docs/images/yacp/media/autonomy.png" alt="Battery tracking rendered by the X3 simulator" width="264">
+</p>
+
+The screenshot uses deterministic generated data and contains no personal history. Reproduction commands are in the
+[simulator guide](docs/simulator.md).
+
+### Offline dictionary
+
+The EPUB reader can look up a selected word in a prepared StarDict dictionary. Discovery, SD access, and lookup happen
+only after the user requests a definition. The normal reading, page-turn, startup, and Quick Resume paths do no
+dictionary work. See the [dictionary setup guide](docs/dictionary.md) for supported files and preparation.
+
+## Baseline and scope
+
+YACP inherits a substantial CrossInk baseline, including EPUB reliability work, reader controls, bookmarks, clippings,
+synchronization, render fallbacks, web file management, and the original statistics system. The
+[changelog](CHANGELOG.md) is the detailed inventory.
+
+X3 is the primary optimization target. X4 builds remain available, and device-specific behavior is guarded. Built-in
+reader fonts are limited to Lexend Deca and Bitter; release builds are limited to `tiny` and `xlarge`.
+
+## Download and install
+
+Download binaries and checksums from [GitHub Releases](https://github.com/Sichroteph/YACP/releases/latest).
+
+To install over USB, open the [CrossPoint web flasher](https://crosspointreader.com/#flash-tools), select your model, and choose **Custom .bin**.
+
+| File | Intended font sizes |
+| --- | --- |
+| `YACP-<version>-tiny.bin` | 10, 12, 14, and 16 pt |
+| `YACP-<version>-xlarge.bin` | 16, 18, and 20 pt |
+
+See the [installation guide](docs/installation.md) before flashing. A successful build proves compilation only, so
+the release notes state the hardware-validation status of each binary.
+
+For automated developer workflows, a firmware file can first be uploaded to the SD card through File Transfer, then
+validated and installed through `POST /api/firmware/install`. The endpoint requires explicit confirmation, checks the
+image before writing the inactive OTA partition, and restarts only after a successful flash.
+
+## Build
+
+PlatformIO is the source of truth:
 
 ```sh
-# For Linux
-# This was tested on Debian and should work on most Linux systems.
-python3 scripts/debugging_monitor.py
-
-# For macOS
-python3 scripts/debugging_monitor.py /dev/cu.usbmodem2101
+pio run -e tiny -e xlarge
+pio run -e simulator
 ```
 
-Minor adjustments may be required for Windows.
+Every firmware build uses a new `crossink_version`. The release workflow builds both variants, generates SHA-256
+checksums, and applies the [build checklist](BUILD_CHECKLIST.md).
 
----
+## Project status
 
-## Internals
+GitHub Issues are intended for reproducible bug reports, hardware feedback, and focused technical discussion.
+Development follows the project's current priorities; alternative directions can be explored through forks.
 
-CrossPoint Reader is pretty aggressive about caching data down to the SD card to minimise RAM usage. The ESP32-C3 only has ~380KB of usable RAM, so we have to be careful. A lot of the decisions made in the design of the firmware were based on this constraint.
+Financial support is optional and does not affect those priorities:
+[PayPal](https://www.paypal.com/paypalme/ChrJeannette).
 
-### Data caching
+## License
 
-The first time chapters of a book are loaded, they are cached to the SD card. Subsequent loads are served from the
-cache. This cache directory exists at `.crosspoint` on the SD card. The structure is as follows:
-
-```text
-.crosspoint/
-├── epub_<hash>/         # one directory per book, named by content hash
-│   ├── progress.bin     # reading position (chapter, page, etc.)
-│   ├── cover.bmp        # generated cover image
-│   ├── book.bin         # metadata: title, author, spine, TOC
-│   ├── css_rules.cache  # parsed CSS rule cache
-│   ├── img_*            # rendered image cache files
-│   └── sections/        # per-chapter layout cache
-│       ├── 0.bin
-│       ├── 1.bin
-│       └── ...
-├── settings.json        # device settings
-├── state.json           # resume/runtime state
-└── recent.json          # recent books list
-```
-
-Removing `/.crosspoint` clears all cached metadata and forces a full regeneration on next open. Book deletes, overwrites, and moves done through the firmware or web UI clear or re-key matching caches; manual SD-card edits may leave stale cache directories behind.
-
-For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
-
----
-
-## Contributing
-
-Contributions are welcome. If you're new to the codebase, start with the [contributing docs](./docs/contributing/README.md). For things to work on, check the [ideas discussion board](https://github.com/crosspoint-reader/crosspoint-reader/discussions/categories/ideas) — leave a comment before starting so we don't duplicate effort.
-
-Everyone here is a volunteer, so please be respectful and patient. For governance and community expectations, see [GOVERNANCE.md](./GOVERNANCE.md).
-
----
-
-## Community forks
-
-One of the best things about open source is that anyone can take the code in a different direction. If you need something outside CrossPoint's [scope](./SCOPE.md), check out the community forks:
-
-- [CrossInk](https://github.com/uxjulia/CrossInk) — UX focused with minimal reading stats and broader customizations for the reading experience.
-
-- [papyrix-reader](https://github.com/bigbag/papyrix-reader) — Adds FB2 and MD format support. Actively maintained with Arabic script support. Custom themes.
-
-- [inx](https://github.com/obijuankenobiii/inx) — Completely reimagines the user interface with tabbed navigation.
-
-- [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) — More faithful CSS styling and background work for slightly snappier interaction. Weather information panel. Markdown support.
-
-**Note:** Many of these features will make their way into CrossPoint over time. Each project chooses its own priorities and tradeoffs.
-
-Want to build your own device? Be sure to check out the [Silkscreen](https://silkscreenreader.com) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
-
----
-
-CrossPoint Reader is **not affiliated with Xteink or any device manufacturer**.
+YACP retains the upstream project license. See [LICENSE](LICENSE).

@@ -1,0 +1,91 @@
+--- a/libs/network/SecureNet/src/SecureClient.cpp
++++ b/libs/network/SecureNet/src/SecureClient.cpp
+@@ -11,6 +11,13 @@
+ #include <wolfssl/internal.h>
+ #include <atomic>
+ #endif
++#endif
++
++#ifdef YACP_OTA_DIAGNOSTIC
++extern "C" void yacpOtaTlsTrace(const char* stage, int code);
++#define YACP_OTA_TLS_TRACE(stage, code) yacpOtaTlsTrace(stage, code)
++#else
++#define YACP_OTA_TLS_TRACE(stage, code) do {} while (false)
+ #endif
+ 
+ namespace freeink {
+@@ -87,7 +94,9 @@
+   if (abortRequested()) return 0;
+   _transport.setConnectionTimeout(timeoutMs);
+   _tcpConnected = false;
+-  if (!_transport.connect(host, port)) {
++  const int connected = _transport.connect(host, port);
++  YACP_OTA_TLS_TRACE("tcp", connected);
++  if (!connected) {
+     if (Serial) Serial.printf("[SecureClient] TCP connect failed (%s): %s:%u\n", label, host, port);
+     return 0;
+   }
+@@ -99,6 +108,7 @@
+ 
+   auto* ctx = wolfSSL_CTX_new(static_cast<WOLFSSL_METHOD*>(method));
+   if (!ctx) {
++    YACP_OTA_TLS_TRACE("tls_ctx_alloc_failed", 0);
+     if (Serial) Serial.printf("[SecureClient] CTX alloc failed (%s), free heap %u\n", label, (unsigned)ESP.getFreeHeap());
+     _transport.stop();
+     return 0;
+@@ -121,6 +132,7 @@
+ 
+   auto* ssl = wolfSSL_new(ctx);
+   if (!ssl) {
++    YACP_OTA_TLS_TRACE("tls_ssl_alloc_failed", 0);
+     if (Serial) Serial.printf("[SecureClient] SSL alloc failed (%s), free heap %u\n", label, (unsigned)ESP.getFreeHeap());
+     stop();
+     return 0;
+@@ -159,9 +172,11 @@
+   // rather than called once.
+   const uint32_t deadline = millis() + timeoutMs;
+   int ret;
++  YACP_OTA_TLS_TRACE("tls_start", label[0] == 'a' ? 0 : 12);
+   while ((ret = wolfSSL_connect(ssl)) != WOLFSSL_SUCCESS) {
+     const int err = wolfSSL_get_error(ssl, ret);
+     if (!isWantIo(err)) {
++      YACP_OTA_TLS_TRACE("tls_failed", err);
+       if (Serial) Serial.printf("[SecureClient] wolfSSL_connect failed (%s): %d\n", label, err);
+       stop();
+       return 0;
+@@ -172,6 +187,7 @@
+       return 0;
+     }
+     if (static_cast<int32_t>(millis() - deadline) >= 0) {
++      YACP_OTA_TLS_TRACE("tls_timeout", err);
+       if (Serial) {
+         Serial.printf("[SecureClient] handshake timeout (%s): last err %d, transport %s, free heap %u\n", label, err,
+                       _transport.connected() ? "up" : "down", (unsigned)ESP.getFreeHeap());
+@@ -182,6 +198,7 @@
+     delay(5);
+   }
+   _connected = true;
++  YACP_OTA_TLS_TRACE("tls_ok", 1);
+   if (Serial) {
+     Serial.printf("[SecureClient] handshake ok (%s): %s / %s in %lu ms\n", label, wolfSSL_get_version(ssl),
+                   wolfSSL_get_cipher(ssl), (unsigned long)(millis() - started));
+@@ -223,7 +240,10 @@
+ int SecureClient::connect(const char* host, uint16_t port) {
+   _aborted = false;
+   stop();
+-  if (abortRequested() || !hostResolves(host)) return 0;
++  if (abortRequested()) return 0;
++  const bool resolved = hostResolves(host);
++  YACP_OTA_TLS_TRACE("dns", resolved);
++  if (!resolved) return 0;
+   // Negotiate the highest mutually supported version rather than pinning TLS 1.3:
+   // self-hosted / Let's Encrypt nginx often tops out at TLS 1.2, and a 1.3-only
+   // client fails those handshakes outright. v23 still selects 1.3 when the peer
+@@ -263,6 +283,7 @@
+     _connected = false;
+     return 0;
+   }
++  YACP_OTA_TLS_TRACE("tls_read_failed", err);
+   // A mid-stream failure is invisible to callers (they just see the connection
+   // die); the error code distinguishes an OOM (MEMORY_E -125) from a peer
+   // drop or MAC failure.

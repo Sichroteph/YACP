@@ -6,7 +6,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/MappedInputManager.cpp").read_text()
-mapping = source[source.index("bool MappedInputManager::isNavDirectionSwapped()"):
+mapping = source[source.index("bool MappedInputManager::usesYacpFrontOrientation()"):
                  source.index("namespace {", source.index("bool MappedInputManager::mapButton("))]
 mapping += source[source.index("MappedInputManager::Labels MappedInputManager::mapLabels("):
                   source.index("int MappedInputManager::getPressedFrontButton()")]
@@ -20,6 +20,8 @@ preview_draw = panel[panel.index("      screen.target().bitmap(iconRect"):panel.
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
 detect_turn = reader[reader.index("struct FrontPageTurnButtons"):reader.index("struct TouchPageTurn")]
 
+detect_turn = detect_turn[:detect_turn.index("inline bool handleSideSleep")] + detect_turn[detect_turn.index("inline PageTurnResult detectPageTurn"):]
+
 stub = r"""
 #pragma once
 #include <cstdint>
@@ -28,6 +30,7 @@ struct HalGPIO {
   int pressed = -1;
   bool touch = false;
   bool hasTouch() const { return touch; }
+  bool deviceIsX3() const { return false; }
   bool wasPressed(uint8_t b) const { return pressed == b; }
   bool wasReleased(uint8_t b) const { return pressed == b; }
   bool isPressed(uint8_t b) const { return pressed == b; }
@@ -43,7 +46,9 @@ namespace fui = freeink::ui;
 namespace BoardConfig {
   bool onePage = false;
   bool isOnePage() { return onePage; }
+  bool isX4Pro() { return false; }
 }
+#define FREEINK_MCU_C3 1
 #define private public
 #include "MappedInputManager.h"
 #undef private
@@ -58,8 +63,12 @@ struct CrossPointSettings {
   enum { OFF };
   enum SHORT_PWRBTN { PAGE_TURN };
   uint8_t orientation = PORTRAIT, longPressButtonBehavior = OFF, shortPwrBtn = 255;
-  bool tiltPageTurn = false;
-  enum { PREV_NEXT, NEXT_PREV, SIDE_BUTTONS_DISABLED, NEXT_NEXT, PREV_PREV };
+  bool tiltPageTurn = false, tiltNextPageOnly = false, readerFrontButtonsEnabled=false;
+  uint8_t frontButtonOrientationAware=3, sideButtonOrientationAware=2;
+  uint8_t readerFrontButtonBack=255, readerFrontButtonConfirm=255, readerFrontButtonLeft=255, readerFrontButtonRight=255;
+  enum {SIDE_LONG_CHAPTER_SKIP,SIDE_LONG_FONT_SIZE,SIDE_LONG_OFF,SIDE_LONG_ORIENTATION,SIDE_LONG_PREVIOUS_PAGE,SIDE_LONG_INHERIT};
+  uint8_t sideButtonLongPress=SIDE_LONG_INHERIT;
+  enum { PREV_NEXT, NEXT_PREV, SIDE_BUTTONS_DISABLED, NEXT_NEXT, PREV_PREV, NEXT_SLEEP, SLEEP_NEXT, SLEEP_SLEEP };
   uint8_t frontButtonBack = 0, frontButtonConfirm = 1, frontButtonLeft = 2, frontButtonRight = 3;
   uint8_t frontButtonFollowOrientation = 0, sideButtonFollowOrientation = 0, sideButtonLayout = PREV_NEXT;
 } SETTINGS;
@@ -83,10 +92,14 @@ bool migrate(bool missing, uint8_t savedSide) {
 bool MappedInputManager::wasPressed(Button b) const { return mapButton(b, &HalGPIO::wasPressed); }
 bool MappedInputManager::wasReleased(Button b) const { return mapButton(b, &HalGPIO::wasReleased); }
 bool MappedInputManager::wasLongPressed(Button, unsigned long) const { return false; }
+bool MappedInputManager::isPressed(Button b) const { return mapButton(b,&HalGPIO::isPressed); }
+unsigned long MappedInputManager::getHeldTime() const { return 0; }
 struct {
   bool wasTiltedForward() const { return false; }
   bool wasTiltedBack() const { return false; }
+  bool isAvailable() const { return false; }
 } halTiltSensor;
+HalGPIO gpio;
 constexpr unsigned long SKIP_HOLD_MS = 700;
 """ + detect_turn + r"""
 
@@ -208,6 +221,31 @@ int main() {
     }
   }
   assert(checks == 3360);
+  gpio.touch = false;
+  renderer.orientation = GfxRenderer::Portrait;
+  SETTINGS.orientation = CrossPointSettings::PORTRAIT;
+  SETTINGS.readerFrontButtonsEnabled = true;
+  SETTINGS.readerFrontButtonBack = 3;
+  SETTINGS.readerFrontButtonConfirm = 2;
+  SETTINGS.readerFrontButtonLeft = 1;
+  SETTINGS.readerFrontButtonRight = 0;
+  SETTINGS.frontButtonOrientationAware = 0;
+  input.setReaderMode(true);
+  assert(input.frontButtonForRole(Button::Back) == 3);
+  assert(input.frontButtonForRole(Button::Confirm) == 2);
+  input.setReaderMode(false);
+  assert(input.frontButtonForRole(Button::Back) == 0);
+  assert(input.frontButtonForRole(Button::Confirm) == 1);
+  input.setReaderMode(true);
+  SETTINGS.sideButtonLayout = CrossPointSettings::PREV_NEXT;
+  SETTINGS.sideButtonOrientationAware = 1;
+  SETTINGS.sideButtonFollowOrientation = 0;
+  SETTINGS.orientation = CrossPointSettings::LANDSCAPE_CW;
+  renderer.orientation = GfxRenderer::LandscapeClockwise;
+  gpio.pressed = HalGPIO::BTN_DOWN;
+  assert(input.mapButton(Button::PageBack, &HalGPIO::wasPressed));
+  SETTINGS.sideButtonOrientationAware = 2;
+  assert(!input.mapButton(Button::PageBack, &HalGPIO::wasPressed));
 }
 """
 with tempfile.TemporaryDirectory() as directory:
@@ -217,4 +255,4 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + directory,
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"), str(tmp / "orientation.cpp"), "-o", str(tmp / "orientation")], check=True)
     subprocess.run([str(tmp / "orientation")], check=True)
-print("Passed: front/side page turns, 3,360 button mappings, legacy settings, and all 16 rotation previews")
+print("Passed: front/side page turns, 3,360 button mappings, legacy settings, all 16 rotation previews, and independent YACP reader profiles")

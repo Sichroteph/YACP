@@ -1,0 +1,191 @@
+diff --git a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+index f293e8b..e399238 100644
+--- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
++++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+@@ -133,6 +133,7 @@ class FreeInkDisplay {
+   // follows. X3 uses the OEM differential base waveform; other panels display
+   // normally with `fallback` mode. See PanelDriver::displayGrayscaleBase.
+   void displayGrayscaleBase(RefreshMode fallback = HALF_REFRESH, bool turnOffScreen = false);
++  bool displayMonochromeReinforcement(bool turnOffScreen = false);
+   // Starts a mode-bound pass. Absolute uploads must cover both complete planes
+   // (full buffers or consecutive strips per plane) before displayGrayBuffer().
+   // False means the requested mode is unavailable; no base was painted.
+diff --git a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+index c059229..ae3d1bb 100644
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -1068,6 +1068,23 @@ bool FreeInkDisplay::supportsDeferredGrayscaleBase() const {
+ #endif
+ }
+ 
++bool FreeInkDisplay::displayMonochromeReinforcement(bool turnOffScreen) {
++  cancelGrayscalePass();
++  if (!_driver) return false;
++  if (!_inverted && !_inversionDirty) {
++    DisplayPmLock pmLock;
++    syncPendingAsync();
++    if (_driver->displayMonochromeReinforcement(_bus, frameBuffer, turnOffScreen)) {
++      _grayPassFailed = false;
++      _shadowValid = false;
++      _redRamSynced = true;
++      return true;
++    }
++  }
++  displayBuffer(FULL_REFRESH, turnOffScreen);
++  return false;
++}
++
+ bool FreeInkDisplay::displayGrayscaleBaseAsync(RefreshMode fallback) {
+ #ifdef EINK_DISPLAY_SINGLE_BUFFER_MODE
+   if (supportsDeferredGrayscaleBase()) {
+diff --git a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+index 45826ed..76dbe5d 100644
+--- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
++++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+@@ -63,6 +63,14 @@ class PanelDriver {
+     display(bus, fb, prev, RefreshMode::Fast, turnOff);
+   }
+ 
++  // Return false without bus writes when a dedicated B/W settle is unavailable.
++  virtual bool displayMonochromeReinforcement(EpdBus& bus, const uint8_t* fb, bool turnOff) {
++    (void)bus;
++    (void)fb;
++    (void)turnOff;
++    return false;
++  }
++
+   // True when displayStart() defers (returns true) rather than completing
+   // inline. Lets the facade skip async scaffolding (shadow setup) on blocking
+   // drivers without a trial call, and lets hosts size overlap buffers up
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+index efd2453..ac97ed2 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+@@ -255,7 +255,15 @@ PanelGeometry Uc8279X4Driver::geometry() const { return {_w, _h, _wb, _bufferSiz
+ 
+ // Vendor runtime init: PSR, TRES (800x600), GSST (4x0), PFS, PLL, gate scan.
+ // PWR/VDCS/BTST stay panel-programmed (OTP/MTP) and are not written here.
++#ifdef YACP_X4PRO_WAKE_TRACE
++extern "C" void yacpWakeTrace(const char*, int, int, int);
++#define YACP_WAKE_TRACE(...) yacpWakeTrace(__VA_ARGS__)
++#else
++#define YACP_WAKE_TRACE(...) do {} while (false)
++#endif
++
+ void Uc8279X4Driver::initController(EpdBus& bus) {
++  YACP_WAKE_TRACE("uc8279.init", BoardConfig::ACTIVE.displayControllerVariant, 0, 0);
+   bus.cmd(CMD_PANEL_SETTING);
+   bus.data(_cfg.psr0);
+   bus.data(_cfg.psr1);
+@@ -428,8 +436,11 @@ bool Uc8279X4Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t*
+   // pages) AND the manual force-refresh; it MUST scrub, exactly like UC8179.
+   const bool scrub = (mode == RefreshMode::Half);
+   const bool fast = (mode == RefreshMode::Fast) && !_needFullClear && _oldPlaneValid;
++  YACP_WAKE_TRACE("uc8279.bw.route", static_cast<int>(mode), fast ? 0 : (scrub ? 1 : 2),
++                  (_oldPlaneValid ? 1 : 0) | (_needFullClear ? 2 : 0) | (_redriveAfterGray ? 4 : 0));
+ 
+   if (paintDestination) {
++    YACP_WAKE_TRACE("uc8279.gray_exit", 0, 0, 0);
+     streamPlane(bus, CMD_DTM1, fb, true);
+     streamPlane(bus, CMD_DTM2, fb);
+     startBwRefresh(bus, true);
+@@ -512,6 +523,7 @@ void Uc8279X4Driver::startBwRefresh(EpdBus& bus, bool fast) {
+   bus.data(static_cast<uint8_t>(_cfg.psr0 & 0xDF));  // REG cleared -> OTP (0x13)
+   bus.data(_cfg.psr1);
+   bus.cmd(CMD_DISPLAY_REFRESH);
++  YACP_WAKE_TRACE("uc8279.activate.bw", fast, 0, 0);
+   // Confirm the waveform started (BUSY dropped) before returning, so
+   // displayFinish() only rides out the completion edge.
+   {
+@@ -839,6 +851,7 @@ void Uc8279X4Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, c
+   bus.data(_cfg.psr1);
+ 
+   bus.cmd(CMD_DISPLAY_REFRESH);
++  YACP_WAKE_TRACE("uc8279.activate.gray", _directGrayPass, 0, 0);
+   bus.waitBusy((_directGrayPass ? " 8279x4_DIRECT_GRAY_DRF" : " 8279x4_gray"));
+   if (imagePacket) {
+     bus.cmd(CMD_PLL);
+@@ -884,6 +897,35 @@ void Uc8279X4Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, c
+   _directGrayPass = false;
+ }
+ 
++bool Uc8279X4Driver::displayMonochromeReinforcement(EpdBus& bus, const uint8_t* fb, bool turnOff) {
++  if (!fb ||
++      (BoardConfig::ACTIVE.board != BoardConfig::Board::XteinkX4Pro &&
++       BoardConfig::ACTIVE.board != BoardConfig::Board::XteinkX4) ||
++      BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279 ||
++      BoardConfig::ACTIVE.displayControllerVariant != 0x68)
++    return false;
++  if (!_oldPlaneValid || _needFullClear || _redriveAfterGray || _directGrayOnPanel || _absoluteGrayPlanes) {
++    return false;
++  }
++  bus.waitBusy(" 8279_magic_ready");
++  // PON can reload MTP registers. Settle-table configuration must follow it.
++  powerOnIfNeeded(bus, " 8279_magic_PON");
++  streamPlane(bus, CMD_DTM2, fb);
++  runGrayscalePrecondition(bus, true);
++  streamPlane(bus, CMD_DTM1, fb);
++  _grayBaseValid = false;
++  _absoluteInput = false;
++  _absoluteGrayPlanes = false;
++  _oldPlaneValid = true;
++  _needFullClear = false;
++  if (turnOff && _isScreenOn) {
++    bus.cmd(CMD_POWER_OFF);
++    bus.waitBusy(" 8279_magic_POF");
++    _isScreenOn = false;
++  }
++  return true;
++}
++
+ void Uc8279X4Driver::displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshMode fallback, bool turnOff) {
+   if (!fb) return;
+   // Match the UC8179 sibling: an explicit Full/Half clean, or a
+@@ -930,8 +972,8 @@ void Uc8279X4Driver::transitionGrayscaleBase(EpdBus& bus, const uint8_t* fb, boo
+ // PSR(REG=1) -> PFS -> gate scan -> CDI 0xD7 -> CCSET -> TSSET(fast) -> upload
+ // the 5 settle LUTs -> PON -> DRF -> PTOUT. Requires a valid previous page in
+ // DTM1 and the new base in DTM2.
+-void Uc8279X4Driver::runGrayscalePrecondition(EpdBus& bus) {
+-  if (!_oldPlaneValid || !_grayRefreshedOnce) return;
++void Uc8279X4Driver::runGrayscalePrecondition(EpdBus& bus, bool monochrome) {
++  if (!_oldPlaneValid || (!monochrome && !_grayRefreshedOnce)) return;
+   bus.waitBusy(" 8279x4_gray_pre_ready");
+ 
+   const uint16_t xEnd = static_cast<uint16_t>(_w - 1);
+@@ -969,6 +1011,7 @@ void Uc8279X4Driver::runGrayscalePrecondition(EpdBus& bus) {
+ 
+   powerOnIfNeeded(bus, " 8279x4_gray_pre_PON");
+   bus.cmd(CMD_DISPLAY_REFRESH);
++  YACP_WAKE_TRACE(monochrome ? "uc8279.activate.magic" : "uc8279.activate.gray_base", 0, 0, 0);
+   bus.waitBusy(" 8279x4_gray_pre_DRF");
+   bus.cmd(CMD_PARTIAL_OUT);
+ }
+@@ -996,6 +1039,7 @@ void Uc8279X4Driver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
+     _oldPlaneValid = false;
+     return;
+   }
++  YACP_WAKE_TRACE("uc8279.reference.seed", _needFullClear, 0, 0);
+   // Re-seed the OLD plane (0x10) with the clean B/W frame the reader restored —
+   // same rationale as the UC8179 sibling. (displayGray already restored the base
+   // to both planes; this covers callers that reach cleanup by another route.)
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
+index 2b110a2..25bc515 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.h
+@@ -124,6 +124,7 @@ class Uc8279X4Driver : public PanelDriver {
+   // absolute AA path self-cleans per page). The pure-B/W menu keeps its Half
+   // scrub because it arrives through display()/displayStart, not this entry.
+   void displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshMode fallback, bool turnOff) override;
++  bool displayMonochromeReinforcement(EpdBus& bus, const uint8_t* fb, bool turnOff) override;
+ 
+  private:
+   X4ProTextAa _textAa;
+@@ -147,7 +148,7 @@ class Uc8279X4Driver : public PanelDriver {
+   // the UC8279_aa_prebw_mid settle waveform drives that transition without an OTP
+   // GC flash. Ported from the UC8179 sibling; the base is restored to DTM1 after.
+   void transitionGrayscaleBase(EpdBus& bus, const uint8_t* fb, bool turnOff);
+-  void runGrayscalePrecondition(EpdBus& bus);
++  void runGrayscalePrecondition(EpdBus& bus, bool monochrome = false);
+ 
+   const Uc8279X4Config& _cfg;
+ 

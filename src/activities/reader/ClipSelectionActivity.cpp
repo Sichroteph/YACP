@@ -60,7 +60,7 @@ ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputM
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              std::span<const std::unique_ptr<Page>> borrowedPages, const int marginLeft,
                                              const int marginTop, const Selection selection, const int initialX,
-                                             const int initialY)
+                                             const int initialY, const int requestedFont)
     : Activity("ClipSelection", renderer, mappedInput),
       borrowedPages(borrowedPages),
       initialSelection(selection),
@@ -68,14 +68,14 @@ ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputM
       marginTop(marginTop),
       initialX(initialX),
       initialY(initialY),
-      mode(Mode::DefinitionLookup) {}
+      mode(Mode::DefinitionLookup) { fontId = requestedFont; }
 
 void ClipSelectionActivity::onEnter() {
   Activity::onEnter();
   std::string dictionaryPath;
   lookupAvailable =
-      mode == Mode::DefinitionLookup || DictionaryRegistry::resolveBasePath(SETTINGS.dictionaryName, dictionaryPath);
-  fontId = SETTINGS.getReaderFontId();
+      mode == Mode::DefinitionLookup || DictionaryRegistry::resolveBasePath(SETTINGS.readerDictionaryName(), dictionaryPath);
+  if (!fontId) fontId = SETTINGS.getReaderFontId();
   lineHeight = renderer.getLineHeight(fontId);
   const bool extracted = extractWords();
   if (!extracted && mode == Mode::DefinitionLookup) {
@@ -117,6 +117,10 @@ void ClipSelectionActivity::onEnter() {
       return;
     }
     selected = rangeStart = hit;
+    if (mode == Mode::Lookup) {
+      confirmSelection(ClippingResult::Action::Lookup);
+      return;
+    }
     ignoreInitialTouch = true;
   }
   requestUpdate();
@@ -124,8 +128,10 @@ void ClipSelectionActivity::onEnter() {
 
 bool ClipSelectionActivity::extractWords() {
   wordCount = 0;
-  size_t capacity = 0;
-  if (mode == Mode::DefinitionLookup) {
+  size_t capacity = MAX_SELECTABLE_WORDS;
+  const bool exactCapacity = mode == Mode::DefinitionLookup || (mode == Mode::Lookup && initialX >= 0);
+  if (exactCapacity) {
+    capacity = 0;
     for (size_t i = 0; i < pageCount(); ++i) {
       for (const auto& element : pageAt(i).elements) {
         if (element->getTag() == TAG_PageLine) {
@@ -237,7 +243,7 @@ bool ClipSelectionActivity::extractWords() {
       }
       if (wordCount != lineStart) ++rowCount;
       if (wordCount == capacity) {
-        if (mode != Mode::DefinitionLookup) {
+        if (!exactCapacity) {
           LOG_ERR("CLIP", "Selectable word cap hit (%u); multi-page selection was truncated",
                   static_cast<unsigned>(capacity));
         }
@@ -456,10 +462,14 @@ bool ClipSelectionActivity::handleHomeGesture() {
 }
 
 void ClipSelectionActivity::loopButtons() {
-  const uint8_t buttons = selectionInput.pollButtons(mappedInput, millis());
+  const bool selectRange = gpio.deviceIsX3() && isLookup() && rangeStart < 0 &&
+                           mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 600);
+  uint8_t buttons = selectionInput.pollButtons(mappedInput, millis());
+  if (selectRange) buttons |= Input::INPUT_CONFIRM;
   if (buttons) {
     if (pendingButtonCount < pendingButtons.size()) {
-      pendingButtons[pendingButtonCount++] = buttons;
+      // Retain the one-shot hold while a refresh owns the render lock.
+      pendingButtons[pendingButtonCount++] = {buttons, selectRange};
     } else {
       LOG_ERR("CLIP", "Selection button queue full");
     }
@@ -469,7 +479,8 @@ void ClipSelectionActivity::loopButtons() {
   if (!lock.ownsLock()) return;
   size_t processed = 0;
   while (processed < pendingButtonCount) {
-    if (handleButtons(pendingButtons[processed++])) break;
+    const auto frame = pendingButtons[processed++];
+    if (handleButtons(frame.buttons, frame.selectRange)) break;
   }
   std::move(pendingButtons.begin() + processed, pendingButtons.begin() + pendingButtonCount, pendingButtons.begin());
   pendingButtonCount -= processed;
@@ -613,7 +624,7 @@ void ClipSelectionActivity::loop() {
   handleButtons(buttons);
 }
 
-bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
+bool ClipSelectionActivity::handleButtons(const uint8_t buttons, const bool selectRange) {
   if (actionPopup.handleButtons(buttons & Input::INPUT_PREVIOUS, buttons & Input::INPUT_NEXT,
                                 buttons & Input::INPUT_CONFIRM, buttons & Input::INPUT_BACK,
                                 [this] { requestUpdate(); }))
@@ -630,6 +641,13 @@ bool ClipSelectionActivity::handleButtons(const uint8_t buttons) {
   }
 
   if (buttons & Input::INPUT_CONFIRM) {
+    if (gpio.deviceIsX3() && isLookup() && rangeStart < 0) {
+      rangeStart = selected;
+      if (selectRange) {
+        requestUpdate();
+        return true;
+      }
+    }
     confirmSelection(isLookup() ? ClippingResult::Action::Lookup : ClippingResult::Action::Clip);
     return true;
   }
@@ -860,9 +878,11 @@ void ClipSelectionActivity::render(RenderLock&&) {
   if (wordCount != 0) drawSelection();
   renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 
-  const auto labels = mappedInput.mapLabels(
-      tr(STR_BACK), rangeStart < 0 ? tr(STR_SELECT) : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)), tr(STR_DIR_LEFT),
-      tr(STR_DIR_RIGHT));
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK),
+                                            rangeStart < 0 && !(gpio.deviceIsX3() && isLookup())
+                                                ? tr(STR_SELECT)
+                                                : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)),
+                                            tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer.displayBuffer();
 

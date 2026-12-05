@@ -1,3 +1,8 @@
+---
+title: Translators
+nav_order: 7
+---
+
 # Translators
 
 Below is a list of translator credits for languages with known contributors.
@@ -5,9 +10,7 @@ Official UI language support is determined by the YAML files in
 `lib/I18n/translations/`; see [i18n.md](./i18n.md) for the current supported
 language list.
 
-## Contributing
-
-If you'd like to add your name to this list, please open a PR adding yourself and your Github link. Thank you!
+These credits are inherited from CrossInk. YACP does not accept translation pull requests.
 
 ## French
 - [Spigaw](https://github.com/Spigaw)
@@ -21,7 +24,6 @@ If you'd like to add your name to this list, please open a PR adding yourself an
 
 ## Portuguese (Brazil)
 - [yagofarias](https://github.com/yagofarias)
-- [Rodrigo-Matsuura](https://github.com/Rodrigo-Matsuura)
 
 ## Portuguese (Portugal)
 - [victordomingos](https://github.com/victordomingos)
@@ -65,9 +67,3 @@ If you'd like to add your name to this list, please open a PR adding yourself an
 
 ## Danish
 - [hajisan](https://github.com/hajisan)
-
-## Polish
-- [marczykm](https://github.com/marczykm)
-
-## Lithuanian
-- [aurimasrim](https://github.com/aurimasrim)

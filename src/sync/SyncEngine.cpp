@@ -1,4 +1,5 @@
 #include "SyncEngine.h"
+#include "CrossPointSettings.h"
 
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
@@ -82,5 +83,5 @@ syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartS
 }
 
 KOReaderSyncClient::Error syncEngine::push(const KOReaderProgress& progress) {
-  return KOReaderSyncClient::updateProgress(progress);
+  return KOReaderSyncClient::updateProgress(progress, SETTINGS.getEffectiveDeviceName());
 }

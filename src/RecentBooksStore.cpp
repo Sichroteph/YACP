@@ -1,9 +1,14 @@
 #include "RecentBooksStore.h"
 
+#include <Epub.h>
 #include <HalStorage.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 
 #include <algorithm>
+
+#include "ClippingStore.h"
+#include "util/BookPathMove.h"
 
 void RecentBooksStore::toJson(JsonDocument& doc) const {
   JsonArray arr = doc["books"].to<JsonArray>();
@@ -37,7 +42,14 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
 }
 
 void RecentBooksStore::addBook(const std::string& path, const std::string& title, const std::string& author,
-                               const std::string& coverBmpPath) {
+                               const std::string& coverBmpPath, const bool resuming) {
+  if (resuming && !recentBooks.empty()) {
+    const auto& first = recentBooks.front();
+    if (first.path == path && first.title == title && first.author == author && first.coverBmpPath == coverBmpPath) {
+      return;
+    }
+  }
+
   // Drop stale entries first so a new add can't evict a valid book in their stead.
   pruneMissing();
 
@@ -81,31 +93,61 @@ bool RecentBooksStore::removeByPath(const std::string& path) {
   if (it == recentBooks.end()) {
     return false;
   }
+  const size_t index = static_cast<size_t>(it - recentBooks.begin());
+  RecentBook removed = std::move(*it);
   recentBooks.erase(it);
   if (!saveToFile()) {
+    recentBooks.insert(recentBooks.begin() + index, std::move(removed));
     LOG_ERR("RBS", "Failed to persist removal of recent book: %s", path.c_str());
+    return false;
   }
   return true;
 }
 
-void RecentBooksStore::updatePath(const std::string& oldPath, const std::string& newPath,
+bool RecentBooksStore::updatePath(const std::string& oldPath, const std::string& newPath,
                                   const std::string& oldCachePath, const std::string& newCachePath) {
   auto it = std::find_if(recentBooks.begin(), recentBooks.end(),
                          [&](const RecentBook& book) { return book.path == oldPath; });
   if (it == recentBooks.end()) {
-    return;
+    return true;
   }
+  const auto previousCover = it->coverBmpPath;
   it->path = newPath;
-  if (!oldCachePath.empty() && !it->coverBmpPath.empty() && it->coverBmpPath.rfind(oldCachePath, 0) == 0) {
+  if (!oldCachePath.empty() && it->coverBmpPath.size() > oldCachePath.size() &&
+      it->coverBmpPath.rfind(oldCachePath, 0) == 0 && it->coverBmpPath[oldCachePath.size()] == '/') {
     it->coverBmpPath = newCachePath + it->coverBmpPath.substr(oldCachePath.size());
   }
-  saveToFile();
+  if (saveToFile()) return true;
+  it->path = oldPath;
+  it->coverBmpPath = previousCover;
+  LOG_ERR("RBS", "Failed to persist renamed recent-book path");
+  return false;
 }
 
 bool RecentBooksStore::isMissing(const RecentBook& book) { return !Storage.exists(book.path.c_str()); }
 
 bool RecentBooksStore::pruneMissing() {
+  bool repaired = false;
+  for (auto& book : recentBooks) {
+    if (!isMissing(book) || book.title.empty() || book.author.empty()) continue;
+    const auto target = BookPathMove::legacyReadDestination(book.path);
+    if (target.empty()) continue;
+    const bool ambiguous = std::any_of(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& other) {
+      return &other != &book && (other.path == target || BookPathMove::matchesLegacyReadMove(other.path, target));
+    });
+    if (ambiguous || ClippingStore::legacyReadSource(target, book.title, book.author) != book.path) continue;
+    Epub epub(target, "/.crosspoint");
+    std::string title, author;
+    if (!epub.loadMetadata(title, author) || title != book.title || author != book.author) continue;
+    book.path = target;
+    book.coverBmpPath.clear();  // Regenerated from the verified destination EPUB.
+    repaired = true;
+  }
+
   const size_t before = recentBooks.size();
   recentBooks.erase(std::remove_if(recentBooks.begin(), recentBooks.end(), &isMissing), recentBooks.end());
-  return recentBooks.size() != before;
+  const bool changed = repaired || recentBooks.size() != before;
+  // External removals may be discovered on Home, before Library gets entered.
+  if (changed) library::markLibraryIndexDirty();
+  return changed;
 }

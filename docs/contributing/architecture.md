@@ -1,6 +1,6 @@
 # Architecture Overview
 
-CrossPoint is firmware for the Xteink X4 (unaffiliated with Xteink), built with PlatformIO targeting the ESP32-C3 microcontroller.
+CrossInk is firmware for the Xteink X4 and X3, built with PlatformIO targeting the ESP32-C3 microcontroller.
 
 At a high level, it is firmware that uses an activity-driven application architecture loop with persistent settings/state, SD-card-first caching, and a rendering pipeline optimized for e-ink constraints.
 
@@ -48,7 +48,7 @@ In each loop iteration, the firmware updates input, runs the active activity, ha
 ## Activity model
 
 Activities are screen-level controllers deriving from `src/activities/Activity.h`.
-Some flows use `src/activities/ActivityWithSubactivity.h` to host nested activities.
+Nested flows use the `ActivityManager` stack with `startActivityForResult()`, `setResult()`, and `finish()`.
 
 - `onEnter()` and `onExit()` manage setup/teardown
 - `loop()` handles per-frame behavior
@@ -68,18 +68,27 @@ Reader orchestration starts in `src/activities/reader/ReaderActivity.h` and disp
 EPUB processing is implemented in `lib/Epub/`.
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Select book] --> B[ReaderActivity]
     B --> C{Format}
-    C -->|EPUB| D[lib/Epub/Epub]
-    C -->|XTC| E[lib/Xtc reader]
-    C -->|TXT| F[lib/Txt reader]
-    D --> G[Parse OPF/TOC and collect CSS refs]
-    G --> H[Build/load book.bin and css_rules.cache]
-    H --> I[Layout pages/sections]
-    I --> J[Write section cache]
-    J --> K[Render current page via GfxRenderer]
+    C -->|EPUB| D[EPUB loader]
+    C -->|XTC| X[XTC reader]
+    C -->|TXT| T[TXT reader]
+
+    D --> E[Metadata and TOC]
+    E --> F[CSS rules]
+    F --> G[Section layout]
+    G --> H[Page cache]
+    H --> I[Page model]
+    I --> J[GfxRenderer]
+    J --> K[E-ink display]
+
+    X --> I
+    T --> I
 ```
+
+For EPUBs, the metadata step reads or writes `book.bin`, the CSS step reads or
+writes `css_rules.cache`, and the section layout step writes `sections/*.bin`.
 
 Why caching matters:
 
@@ -127,8 +136,8 @@ Notes:
   streaming ZIP paths under the OPF content base directory; the firmware avoids
   preloading the full ZIP central directory for large books.
 - "section cache exists" depends on cache-busting parameters such as font,
-  viewport size, paragraph alignment, hyphenation, embedded CSS, image rendering,
-  and Focus Reading settings
+  viewport size, paragraph alignment, forced paragraph indents, hyphenation,
+  embedded CSS, image rendering, Bionic Reading, and Guide Dots settings
 - rendering favors reusing precomputed layout data to keep page turns responsive on constrained hardware
 - progress/session state is persisted so the reader can reopen at the last position after reboot/sleep
 
@@ -139,26 +148,8 @@ Two singletons are central:
 - `src/CrossPointSettings.h` (`SETTINGS`): user preferences and behavior flags
 - `src/CrossPointState.h` (`APP_STATE`): runtime/session state such as current book and sleep context
 
-Typical persisted areas on SD:
-
-```text
-/.crosspoint/
-  epub_<hash>/
-    book.bin
-    css_rules.cache
-    progress.bin
-    cover.bmp
-    sections/*.bin
-    img_* cache files
-  settings.json
-  state.json
-```
-
-`sections/*.bin` contains rendered pages plus anchor, paragraph, list-item, and
-page-start visible-text-offset lookup tables. The offset table makes reading
-positions content-based: KOReader XPaths resolve to an exact chapter offset,
-and the current layout derives the corresponding page. For binary cache
-formats, see `docs/file-formats.md`.
+Most SD-card persistence lives under `/.crosspoint/`. See file inventory in
+`docs/data-cache.md`; for binary cache formats, see `docs/file-formats.md`.
 
 ## Networking architecture
 
@@ -186,15 +177,32 @@ Endpoint reference: `docs/webserver-endpoints.md`.
 
 Some sources are generated and should not be edited manually.
 
-- `scripts/build_html.py` generates `src/network/html/**/*.generated.h` from the HTML, JS, CSS, and SVG
-  files under `src/` (today only `src/network/html/`). It minifies JS and CSS with the vendored rjsmin and rcssmin
-  (`scripts/vendor/`), except pre-minified `*.min.js` files. The build stops on JS that rjsmin
-  would corrupt: a template literal nested inside another one's `${...}`, or a regex literal
-  after a character rjsmin does not expect, such as `x => /re/` (write `x => (/re/)`).
+- `scripts/build_web.py` generates `src/network/html/*.generated.h` from the `web/` sources
 - `scripts/gen_i18n.py` generates `lib/I18n/I18nKeys.h`, `I18nStrings.h`, and `I18nStrings.cpp`
 - `scripts/generate_hyphenation_trie.py` generates hyphenation headers under `lib/Epub/Epub/hyphenation/generated/`
 
 When editing related source assets, regenerate via normal build steps/scripts.
+
+### Web portal preview
+
+When editing the web portal under `web/`, use the local preview server to see
+the composed pages without flashing a device:
+
+```sh
+python3 scripts/preview_web.py
+```
+
+The preview is available at `http://localhost:8000`. Pass a port number to use a
+different port:
+
+```sh
+python3 scripts/preview_web.py 9000
+```
+
+The preview server re-renders `web/templates/base.html`, `web/pages/*`, and
+shared assets on refresh, and it serves mock API responses for Files, Settings,
+Fonts, Wi-Fi, and OPDS data. It is for browser iteration only; firmware builds
+still use `scripts/build_web.py` to generate the flash-served headers.
 
 ## Key directories
 

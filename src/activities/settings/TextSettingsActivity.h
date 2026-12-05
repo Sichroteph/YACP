@@ -45,8 +45,11 @@ class TextSettingsActivity final : public UiTabListActivity {
     Hyphenation,
     EmbeddedStyle,
     AntiAliasing,
+    GuideDots,
+    PublisherPages,
+    ReaderDark,
 #if CROSSPOINT_VECTOR_FONTS
-    PublisherFonts,  // option popup, not a checkbox
+    PublisherFonts,
 #endif
     Count
   };
@@ -64,6 +67,7 @@ class TextSettingsActivity final : public UiTabListActivity {
   void drawFooter() override;
   bool handleButtons() override;
   bool handleCustomInput() override;
+  void navigateButtons() override;
 
   void applyFamily(int listIndex);
   void applySize(int listIndex);
@@ -71,6 +75,7 @@ class TextSettingsActivity final : public UiTabListActivity {
   // installed point sizes. Call after any family change.
   void rebuildSizeList();
   void confirmLayoutRow(int row);
+  void openLineHeightPicker();
   void confirmStyleRow(int row);
   // Applies the row at the given list index for the active tab (Confirm and tap share this).
   void activateRow(int row);
@@ -104,6 +109,7 @@ class TextSettingsActivity final : public UiTabListActivity {
 
   const SdCardFontRegistry* registry_;
   OptionPopup optionPopup_;
+  bool lineHeightPickerRequested_ = false;
   std::vector<FontEntry> fonts_;
   std::vector<SizeEntry> sizes_;
   textsettings::PreviewLayout previewLayout_;  // cached preview line layout; relaid only on setting/geometry change

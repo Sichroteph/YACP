@@ -23,8 +23,15 @@ constexpr int ENTER_DELETE_MODE_MS = 700;
 
 }  // namespace
 
-EpubReaderClippingListActivity::EpubReaderClippingListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("EpubReaderClippings", renderer, mappedInput, /*wantsTouchLongPress=*/true) {}
+EpubReaderClippingListActivity::EpubReaderClippingListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                               bool fromHome)
+    : UiListActivity("EpubReaderClippings", renderer, mappedInput, /*wantsTouchLongPress=*/!fromHome),
+      fromHome(fromHome) {}
+
+void EpubReaderClippingListActivity::onExit() {
+  if (fromHome) CLIPPINGS.unload();
+  UiListActivity::onExit();
+}
 
 void EpubReaderClippingListActivity::onEnter() {
   UiListActivity::onEnter();
@@ -72,6 +79,10 @@ void EpubReaderClippingListActivity::openSelected() {
   if (confirmPopup.isActive() || nav.selected < 0 || nav.selected >= listCount()) return;
   const Clipping* clipping = CLIPPINGS.clippingAt(static_cast<size_t>(nav.selected));
   if (!clipping) return;
+  if (fromHome) {
+    readSelected();
+    return;
+  }
   static constexpr StrId OPTIONS[] = {StrId::STR_OPEN, StrId::STR_GO_TO_PASSAGE};
   const bool anchored = clipping->startOffset != UINT32_MAX && clipping->endOffset != UINT32_MAX;
   confirmPopup.show(StrId::STR_CLIPPINGS, OPTIONS, anchored ? 2 : 1, 0, [this](const int index) {
@@ -158,7 +169,7 @@ bool EpubReaderClippingListActivity::handleCustomInput() {
 }
 
 bool EpubReaderClippingListActivity::handleButtons() {
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ENTER_DELETE_MODE_MS)) {
+  if (!fromHome && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, ENTER_DELETE_MODE_MS)) {
     showDeleteConfirmation();
     return true;
   }
@@ -186,7 +197,7 @@ void EpubReaderClippingListActivity::buildScreen(UiScreen& screen) {
     return;
   }
 
-  if (!mappedInput.hasTouch()) {
+  if (!fromHome && !mappedInput.hasTouch()) {
     const int helpHeight = renderer.getLineHeight(UI_10_FONT_ID);
     const fui::Rect band = screen.takeBottom(static_cast<int16_t>(helpHeight + metrics.verticalSpacing));
     GUI.drawHelpText(renderer, Rect{band.x, band.y + metrics.verticalSpacing, band.width, helpHeight},
@@ -196,7 +207,7 @@ void EpubReaderClippingListActivity::buildScreen(UiScreen& screen) {
   fui::ListProps props;
   props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch | fui::InputLongPress;
+  props.inputMask = fromHome ? fui::InputTouch : fui::InputTouch | fui::InputLongPress;
   syncListViewport(screen, props);
   refreshRowWindow(nav.top);
   props.items = rowItems.data();

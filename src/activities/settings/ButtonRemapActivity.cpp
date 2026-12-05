@@ -39,7 +39,6 @@ void ButtonRemapActivity::onEnter() {
 }
 
 void ButtonRemapActivity::loop() {
-  // Remember the first side action even if another button is still held.
   if (exitAction == ExitAction::None || exitAction == ExitAction::Save) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
       exitAction = ExitAction::Reset;
@@ -56,7 +55,7 @@ void ButtonRemapActivity::loop() {
     return;
   }
 
-  // Finish the entire gesture before returning to Settings or changing the live mapping.
+  // Wait for the complete gesture before changing either live button profile.
   if (exitAction != ExitAction::None) {
     if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
         mappedInput.isPressed(MappedInputManager::Button::Confirm) ||
@@ -74,10 +73,18 @@ void ButtonRemapActivity::loop() {
         SETTINGS.saveToFile();
         break;
       case ExitAction::Reset:
-        SETTINGS.frontButtonBack = CrossPointSettings::FRONT_HW_BACK;
-        SETTINGS.frontButtonConfirm = CrossPointSettings::FRONT_HW_CONFIRM;
-        SETTINGS.frontButtonLeft = CrossPointSettings::FRONT_HW_LEFT;
-        SETTINGS.frontButtonRight = CrossPointSettings::FRONT_HW_RIGHT;
+        if (readerMode) {
+          SETTINGS.readerFrontButtonsEnabled = 0;
+          SETTINGS.readerFrontButtonBack = CrossPointSettings::FRONT_HW_BACK;
+          SETTINGS.readerFrontButtonConfirm = CrossPointSettings::FRONT_HW_CONFIRM;
+          SETTINGS.readerFrontButtonLeft = CrossPointSettings::FRONT_HW_LEFT;
+          SETTINGS.readerFrontButtonRight = CrossPointSettings::FRONT_HW_RIGHT;
+        } else {
+          SETTINGS.frontButtonBack = CrossPointSettings::FRONT_HW_BACK;
+          SETTINGS.frontButtonConfirm = CrossPointSettings::FRONT_HW_CONFIRM;
+          SETTINGS.frontButtonLeft = CrossPointSettings::FRONT_HW_LEFT;
+          SETTINGS.frontButtonRight = CrossPointSettings::FRONT_HW_RIGHT;
+        }
         SETTINGS.saveToFile();
         break;
       case ExitAction::Cancel:
@@ -131,7 +138,8 @@ void ButtonRemapActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_REMAP_FRONT_BUTTONS));
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+                 readerMode ? tr(STR_REMAP_FRONT_BUTTONS_READER) : tr(STR_REMAP_FRONT_BUTTONS));
   GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
                     tr(STR_REMAP_PROMPT));
 
@@ -153,9 +161,12 @@ void ButtonRemapActivity::render(RenderLock&&) {
                    Rect{0, topOffset + 4 * metrics.listRowHeight + 5 * metrics.verticalSpacing + 20, pageWidth, 20},
                    tr(STR_REMAP_CANCEL_HINT));
 
-  const auto buttons = MappedInputManager::frontButtonsInPhysicalOrder();
-  GUI.drawButtonHints(renderer, labelForHardware(buttons[0]), labelForHardware(buttons[1]),
-                      labelForHardware(buttons[2]), labelForHardware(buttons[3]));
+  // Live preview of logical labels under front buttons.
+  // This mirrors the on-device front button order: Back, Confirm, Left, Right.
+  GUI.drawButtonHints(renderer, labelForHardware(CrossPointSettings::FRONT_HW_BACK),
+                      labelForHardware(CrossPointSettings::FRONT_HW_CONFIRM),
+                      labelForHardware(CrossPointSettings::FRONT_HW_LEFT),
+                      labelForHardware(CrossPointSettings::FRONT_HW_RIGHT));
   renderer.displayBuffer();
 }
 
@@ -181,7 +192,7 @@ void ButtonRemapActivity::buildScreen(UiScreen& screen) {
   fui::ListProps props;
   props.items = rowItems;
   props.count = kRoleCount;
-  props.selectedIndex = currentStep < kRoleCount ? currentStep : -1;
+  props.selectedIndex = currentStep;
   props.inputMask = fui::InputNone;
   props.scrollIndicator = false;
   // Label at the value's font size: both sides of the row read as one unit.
@@ -193,6 +204,14 @@ void ButtonRemapActivity::buildScreen(UiScreen& screen) {
 
 void ButtonRemapActivity::applyTempMapping() {
   // Commit temporary mapping into settings (logical role -> hardware).
+  if (readerMode) {
+    SETTINGS.readerFrontButtonsEnabled = 1;
+    SETTINGS.readerFrontButtonBack = tempMapping[0];
+    SETTINGS.readerFrontButtonConfirm = tempMapping[1];
+    SETTINGS.readerFrontButtonLeft = tempMapping[2];
+    SETTINGS.readerFrontButtonRight = tempMapping[3];
+    return;
+  }
   SETTINGS.frontButtonBack = tempMapping[0];
   SETTINGS.frontButtonConfirm = tempMapping[1];
   SETTINGS.frontButtonLeft = tempMapping[2];
@@ -226,16 +245,16 @@ const char* ButtonRemapActivity::getRoleName(const uint8_t roleIndex) {
 }
 
 const char* ButtonRemapActivity::getHardwareName(const uint8_t buttonIndex) const {
-  static constexpr StrId standardNames[] = {StrId::STR_HW_BACK_LABEL, StrId::STR_HW_CONFIRM_LABEL,
-                                            StrId::STR_HW_LEFT_LABEL, StrId::STR_HW_RIGHT_LABEL};
-  static constexpr StrId onePageNames[] = {StrId::STR_HW_BACK_LABEL, StrId::STR_HW_ONEPAGE_LEFT_LABEL,
-                                           StrId::STR_HW_ONEPAGE_RIGHT_LABEL, StrId::STR_HW_ONEPAGE_CONFIRM_LABEL};
-  const auto buttons = MappedInputManager::frontButtonsInPhysicalOrder();
-  const auto* names = BoardConfig::isOnePage() ? onePageNames : standardNames;
-  for (size_t i = 0; i < buttons.size(); ++i) {
-    if (buttons[i] == buttonIndex) {
-      return I18N.get(names[i]);
-    }
+  switch (buttonIndex) {
+    case CrossPointSettings::FRONT_HW_BACK:
+      return tr(STR_HW_BACK_LABEL);
+    case CrossPointSettings::FRONT_HW_CONFIRM:
+      return tr(STR_HW_CONFIRM_LABEL);
+    case CrossPointSettings::FRONT_HW_LEFT:
+      return tr(STR_HW_LEFT_LABEL);
+    case CrossPointSettings::FRONT_HW_RIGHT:
+      return tr(STR_HW_RIGHT_LABEL);
+    default:
+      return "Unknown";
   }
-  return "Unknown";
 }

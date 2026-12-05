@@ -2,6 +2,7 @@
   "name": "expat",
   "version": "2.7.3",
   "build": {
+    "extraScript": "../Epub/size_optimization.py",
     "srcFilter": [
       "+<xmlparse.c>",
       "+<xmlrole.c>",

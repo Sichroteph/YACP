@@ -112,6 +112,21 @@ void LibraryListActivity::onEnter() {
     LOG_ERR("LIB", "index was built without duplicate detection");
   }
   resolvePinned();
+  // Reuse the batched lookup rather than scanning the SD on ordinary navigation.
+  // Remember unindexable sets for this boot, avoiding repeated walks for books
+  // excluded by the depth limit or skipped after a read failure.
+  static uint64_t lastMissingAttempt = 0;
+  const uint64_t missing = missingPinnedSignature();
+  if (!rebuildNeeded && missing != 0 && missing != lastMissingAttempt) {
+    lastMissingAttempt = missing;
+    index.close();
+    GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+    rebuildIndex();
+    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen reconciled index");
+    degraded = index.isOpen() && index.ranksDegraded();
+    resolvePinned();
+  }
+  if (missing != 0) lastMissingAttempt = missingPinnedSignature();
 
   // Entered while Confirm was still held (typical when launched from the home
   // menu): ignore its release, or we would open whatever sits at row 0.
@@ -179,26 +194,36 @@ void LibraryListActivity::resolvePinned() {
   pinnedTotal = static_cast<uint8_t>(std::min<size_t>(books.size(), RecentBooksStore::MAX_RECENT_BOOKS));
   for (int i = 0; i < pinnedTotal; i++) pinnedAscRows[i] = 0xFFFF;
   if (pinnedTotal > 0 && index.isOpen()) {
-    library::BookIdentity identities[RecentBooksStore::MAX_RECENT_BOOKS];
-    for (int i = 0; i < pinnedTotal; i++) {
-      const std::string& path = books[static_cast<size_t>(i)].path;
-      identities[i].pathHash = library::clixPathHash(path.data(), path.size());
-      // Size is only a lookup prefilter; 0 (stat failed, e.g. the index handle
-      // is the card's one open reader) falls back to hash-only matching.
-      identities[i].fileSize = 0;
-      HalFile file;
-      if (Storage.openFileForRead("LIB", path.c_str(), file)) {
-        identities[i].fileSize = static_cast<uint32_t>(file.fileSize());
+    // The store holds 18 books, while one index lookup accepts at most 16.
+    // Two bounded batches keep this stack buffer within 256 bytes.
+    library::BookIdentity identities[library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS];
+    for (int first = 0; first < pinnedTotal;) {
+      const size_t count = std::min<size_t>(pinnedTotal - first, library::LibraryIndexFile::MAX_IDENTITY_LOOKUPS);
+      for (size_t i = 0; i < count; ++i) {
+        const auto& path = books[static_cast<size_t>(first) + i].path;
+        identities[i] = {library::clixPathHash(path.data(), path.size()), 0};
       }
-    }
-    if (!index.recentRowsFor(identities, pinnedTotal, pinnedAscRows)) {
-      // Without the match the overlay would duplicate every pinned book that is
-      // also in the index; better to drop the pins than to show doubles.
-      LOG_ERR("LIB", "recent-book lookup failed; overlay disabled");
-      pinnedTotal = 0;
+      if (!index.recentRowsFor(identities, count, pinnedAscRows + first)) {
+        LOG_ERR("LIB", "recent-book lookup failed; overlay disabled");
+        pinnedTotal = 0;
+        break;
+      }
+      first += static_cast<int>(count);
     }
   }
   refreshOverlap();
+}
+
+uint64_t LibraryListActivity::missingPinnedSignature() const {
+  const auto& books = RECENT_BOOKS.getBooks();
+  uint64_t signature = 0;
+  for (int i = 0; i < pinnedTotal; ++i) {
+    const auto& path = books[static_cast<size_t>(i)].path;
+    if (pinnedAscRows[i] != 0xFFFF || !library::isLibraryBookFile(path)) continue;
+    // pruneMissing() checked existence before the index opened.
+    signature ^= library::clixPathHash(path.data(), path.size());
+  }
+  return signature;
 }
 
 void LibraryListActivity::refreshOverlap() {

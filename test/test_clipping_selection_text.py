@@ -32,7 +32,7 @@ gap_draw = method("void ClipSelectionActivity::ditherGapBetween", "bool ClipSele
 incremental_draw = method("bool ClipSelectionActivity::renderIncremental", "void ClipSelectionActivity::drawSelection")
 selection_draw = method("void ClipSelectionActivity::drawSelection", "void ClipSelectionActivity::render(")
 word_font = method("int clippingWordFont", "Rect clippingWordRect", reader_source)
-word_rect = method("Rect clippingWordRect", "int clampPercent", reader_source)
+word_rect = method("Rect clippingWordRect", "class ReferencePageStream", reader_source)
 saved_hit = method("int EpubReaderActivity::clippingAtPoint", "bool EpubReaderActivity::drawClippingHighlights", reader_source)
 saved_draw = method("bool EpubReaderActivity::drawClippingHighlights", "void EpubReaderActivity::renderStatusBar", reader_source)
 
@@ -309,7 +309,7 @@ struct ClipSelectionActivity {
   const Page& pageAt(size_t i) const { return *(borrowedPages.empty() ? pages[i] : borrowedPages[i]); }
   size_t wordCount = 0;
   uint16_t rowCount = 0;
-  int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0;
+  int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0, initialX = -1;
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
   bool touchDragSelecting = false;
   bool isLookup() const { return mode != Mode::Clip; }
@@ -334,6 +334,7 @@ struct EpubReaderActivity {
   struct Section { int currentPage = 0, pageCount = 1; } sectionData;
   Section* section = &sectionData;
   int currentSpineIndex = 0, buildViewportWidth = 480, buildViewportHeight = 800;
+  int currentPageMarginTop = 0, currentPageMarginLeft = 0;
   int clippingAtPoint(const Page&, int, int) const;
   bool drawClippingHighlights(const Page&, int, int, int) const;
 };
@@ -499,31 +500,27 @@ int main() {
   }
   {
     ClipSelectionActivity dense;
-    auto page0 = std::make_unique<Page>();
-    auto line0 = std::make_unique<PageLine>();
-    for (int i = 0; i < 300; ++i) {
-      line0->block.packedText += "あ";
-      line0->block.packedText += '\0';
-      line0->block.styles.push_back(EpdFontFamily::REGULAR);
+    for (const int tokens : {300, 20}) {
+      auto page = std::make_unique<Page>();
+      auto line = std::make_unique<PageLine>();
+      for (int i = 0; i < tokens; ++i) {
+        line->block.packedText += i < 10 ? "あ" : "い";
+        line->block.packedText += '\0';
+        line->block.styles.push_back(EpdFontFamily::REGULAR);
+      }
+      page->elements.push_back(std::move(line));
+      dense.pages.push_back(std::move(page));
     }
-    page0->elements.push_back(std::move(line0));
-    dense.pages.push_back(std::move(page0));
-
-    auto page1 = std::make_unique<Page>();
-    auto line1 = std::make_unique<PageLine>();
-    for (int i = 0; i < 20; ++i) {
-      line1->block.packedText += "い";
-      line1->block.packedText += '\0';
-      line1->block.styles.push_back(EpdFontFamily::REGULAR);
-    }
-    page1->elements.push_back(std::move(line1));
-    dense.pages.push_back(std::move(page1));
-
     assert(dense.extractWords());
     assert(dense.wordCount == 310);
     assert(dense.words[299].pageOffset == 0);
     assert(dense.words[300].pageOffset == 1);
     assert(dense.words[309].pageOffset == 1);
+    dense.mode = ClipSelectionActivity::Mode::Lookup;
+    dense.initialX = 0;
+    HalMemory::stats = {1024 * 1024, 1024 * 1024};
+    assert(dense.extractWords());
+    assert(dense.wordCount == 320);
   }
   HalMemory::stats = {5908, 3444};  // Physical X3 crash workload.
   assert(selectionLowMemory(0, 0));

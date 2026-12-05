@@ -1,14 +1,20 @@
+---
+title: Getting Started
+parent: Contributing
+nav_order: 1
+---
+
 # Getting Started
 
-This guide helps you build and run CrossPoint locally.
+This guide helps you build and run CrossInk locally.
 
 ## Prerequisites
 
-- [pioarduino Core](https://github.com/pioarduino/platformio-core) (`pio`) or VS Code + [pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide), using the pinned core below
-- Python 3.13 (matches CI)
+- PlatformIO Core (`pio`) or VS Code + PlatformIO IDE
+- Python 3.8+
 - `clang-format` 21+ in your `PATH` (CI uses clang-format 21)
 - USB-C cable
-- A device matching the build profile for hardware testing
+- Xteink X4 or X3 device for hardware testing
 
 If `./bin/clang-format-fix` fails with either of these errors, install clang-format 21:
 
@@ -43,8 +49,8 @@ The reported major version must be 21 or newer.
 ## Clone and initialize
 
 ```sh
-git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader
-cd crosspoint-reader
+git clone --recursive https://github.com/uxjulia/CrossInk
+cd CrossInk
 ```
 
 If you already cloned without submodules:
@@ -62,56 +68,17 @@ chmod +x .githooks/pre-commit
 
 ## Build
 
-With an existing compilation setup, run the selected profile directly:
-
 ```sh
+pio run -e simulator
 pio run -e default
 ```
 
-`pio run` also selects the C3 X3/X4 profile. Select an existing board environment
-in `platformio.ini` for other devices; see [device profiles](./touch-and-ui.md#building-and-testing-on-other-devices).
-Keep the installed tools, packages, and build caches. The setup commands below
-apply only to a new environment or an identified missing or incompatible
-dependency; they are not steps to repeat before each build.
-
-## First-time toolchain setup
-
-Use the pioarduino Core revision installed by
-[CI](../../.github/workflows/ci.yml), together with the platform pinned in
-`platformio.ini`. On Linux or macOS, install the core in the ignored local
-virtual environment:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install --upgrade 'https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip'
-pio --version
-```
-
-On Windows, create the environment with `py -3.13 -m venv .venv` and activate
-`.venv/Scripts/activate` in Git Bash, or `.venv\Scripts\Activate.ps1` in PowerShell.
-Use this core in the IDE too; installing the IDE alone does not verify its core
-version. CI also lists the Python dependencies needed for a fresh platform setup.
-
-Profiles with `custom_sdkconfig`, including `default` and `sticky`, build a
-nested core environment. Pin that core too before the first build, as CI does:
-
-```sh
-python -m pip install uv
-pio pkg install -e default
-uv pip install --python ~/.platformio/penv/bin/python 'pioarduino==6.1.19'
-```
-
-Replace `default` with the selected profile. The nested Python path above uses
-the default Linux/macOS PlatformIO directory; on Windows use
-`~/.platformio/penv/Scripts/python.exe`, or the configured core directory.
-Keep both core pins aligned with CI when updating the toolchain. After setup,
-use the [normal build command](#build).
+`pio run` without an environment builds the release variants listed in `platformio.ini`: `tiny` and `xlarge`.
 
 ## Flash
 
 ```sh
-pio run --target upload
+pio run -e default --target upload
 ```
 
 ## First checks before opening a PR
@@ -121,9 +88,6 @@ pio run --target upload
 pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 pio run
 ```
-
-Development builds apply the Git version only to sources that use
-`CROSSPOINT_VERSION`, so a branch/SHA change does not invalidate unrelated objects.
 
 ## What to read next
 

@@ -21,14 +21,26 @@
 #include "XtcReaderActivity.h"
 #include "activities/RenderLock.h"
 #include "sync/ReadingSessionLog.h"
+#include "util/BootTiming.h"
 #include "util/PluginEvents.h"
+#include "util/WakeRefreshTrace.h"
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::string bookPath, const bool allowFastInitialRefresh)
     : Activity(name, renderer, mappedInput), bookPath(std::move(bookPath)) {
-  if (allowFastInitialRefresh) {
+  if (allowFastInitialRefresh && BoardConfig::isX4Pro()) {
+    proMagicWakePending = !FsHelpers::hasXtcExtension(this->bookPath);
+    if (proMagicWakePending) pagesUntilFullRefresh = 1;
+  } else if (allowFastInitialRefresh) {
     const int refreshFrequency = SETTINGS.getRefreshFrequency();
     pagesUntilFullRefresh = refreshFrequency > 1 ? refreshFrequency : 2;
+  }
+  if (allowFastInitialRefresh && gpio.supportsReaderWakePreview() &&
+      boot_timing::stamps[boot_timing::SavedPageVisible].load(std::memory_order_acquire) != 0) {
+    // The early paint already synced the panel. Keep the next cleanup beyond
+    // the reattachment redraw and first page turn. Invalid caches still reset it.
+    proMagicWakePending = false;
+    pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 3);
   }
 }
 
@@ -50,15 +62,20 @@ std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, Ma
 
 void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(renderer, SETTINGS.orientation); }
 
-void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
+void ReaderActivity::disableFastInitialRefresh() {
+  pagesUntilFullRefresh = 0;
+  wakeTextPage = {};
+}
 
 void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+  wake_refresh_trace::event("reader.turn", forward, succeeded);
   RenderLock lock(*this);
   readerSession.noteTurn(forward, succeeded);
 }
 
 void ReaderActivity::onEnter() {
   Activity::onEnter();
+  mappedInput.setReaderMode(true);
 
   // Heap ledger for field crash reports: free vs largest block distinguishes a
   // leak (free falls) from fragmentation (free stable, largest collapses).
@@ -94,14 +111,19 @@ void ReaderActivity::rememberBookOnceRendered() {
   if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
   bookRemembered = true;
   APP_STATE.openEpubPath = bookPath;
-  APP_STATE.saveToFile();
-  RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
+  if (!reusedWakePage) {
+    APP_STATE.saveToFile();
+    RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath(), resumingBook);
+  }
+  // A validated wake already has the same reading position and recents; the
+  // normal sleep/exit path persists the in-memory book path and resets the guard.
   const pluginevents::Var openVars[] = {{"book", bookPath.c_str()}};
   pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
 }
 
 void ReaderActivity::onExit() {
   Activity::onExit();
+  mappedInput.setReaderMode(false);
 
   // The first page can finish rendering after the last reader loop.
   rememberBookOnceRendered();
@@ -177,8 +199,9 @@ void ReaderActivity::flushReaderSession() {
 }
 
 bool ReaderActivity::handleBackNavigation() {
-  return ReaderUtils::handleBackNavigation(mappedInput, activityManager, bookPath.c_str(),
-                                           {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
+  return ReaderUtils::handleBackNavigation(
+      mappedInput, activityManager, bookPath.c_str(),
+      {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->goReaderHome(); }});
 }
 
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
@@ -204,7 +227,7 @@ bool ReaderActivity::handleEndOfBookMenu(const bool suppressConfirmRelease) {
       activityManager.goToReader(openPath);
       return true;
     case EndOfBookOptions::Action::GoHome:
-      onGoHome();
+      goReaderHome();
       return true;
     case EndOfBookOptions::Action::LastPage:
       onReturnFromEndOfBook();
@@ -227,7 +250,7 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
     return true;
   }
   if (nextTriggered) {
-    onGoHome();
+    goReaderHome();
   } else if (prevTriggered) {
     onReturnFromEndOfBook();
     requestUpdate();
@@ -235,23 +258,63 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
   return true;
 }
 
+bool ReaderActivity::handlePendingReinforcementTurn() {
+  if (pendingReinforcementTurn == 0) return false;
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return false;
+  const int step = pendingReinforcementTurn;
+  pendingReinforcementTurn = 0;
+  reinforcementInterrupt.clear();
+  if (step == -1 || step == 1)
+    pageTurn(step > 0);
+  else
+    skipPages(step);
+  requestUpdate();
+  return true;
+}
+
 void ReaderActivity::loop() {
+  if (ReaderUtils::handleSideSleep(mappedInput, activityManager)) return;
+  if (handlePendingReinforcementTurn()) return;
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;
   if (handleFormatInput()) return;
   if (handleBackNavigation()) return;
 
+  const auto sideMode = ReaderUtils::sideLongPressMode();
+  if (sideMode == CrossPointSettings::SIDE_LONG_FONT_SIZE ||
+      sideMode == CrossPointSettings::SIDE_LONG_ORIENTATION_CHANGE) {
+    const bool top = mappedInput.wasLongPressed(MappedInputManager::Button::Up, ReaderUtils::SKIP_HOLD_MS);
+    const bool bottom = mappedInput.wasLongPressed(MappedInputManager::Button::Down, ReaderUtils::SKIP_HOLD_MS);
+    if (top || bottom) {
+      handleTextShortcut(sideMode == CrossPointSettings::SIDE_LONG_FONT_SIZE, top);
+      return;
+    }
+  }
+
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  auto [prevTriggered, nextTriggered, fromTilt, fromSide] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) return;
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool skip =
-      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+  const auto behavior = ReaderUtils::pageLongPressBehavior(fromSide && !(touch.prev || touch.next));
+  if (!fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS &&
+      (behavior == SETTINGS.FONT_SIZE_CHANGE || behavior == SETTINGS.ORIENTATION_CHANGE)) {
+    handleTextShortcut(behavior == SETTINGS.FONT_SIZE_CHANGE, nextTriggered);
+    return;
+  }
+  const bool skip = !fromTilt && behavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+
+  if (hasInterruptibleTextRefresh() && SETTINGS.supportsUc8279MagicFlash() && SETTINGS.isMagicFlash()) {
+    pendingReinforcementTurn = (prevTriggered ? -1 : 1) * (skip ? 10 : 1);
+    reinforcementInterrupt.request();
+    handlePendingReinforcementTurn();
+    return;
+  }
 
   const bool changed = skip ? skipPages(prevTriggered ? -10 : 10) : pageTurn(!prevTriggered);
   // A skip is navigation, not reading: it never counts toward session dwell.
@@ -288,7 +351,7 @@ void ReaderActivity::render(RenderLock&&) {
 bool ReaderActivity::handleForcedRefresh() {
   {
     RenderLock lock(*this);
-    pagesUntilFullRefresh = 1;
+    pagesUntilFullRefresh = 0;
     forcedRefreshPending = true;
   }
   requestUpdate();

@@ -34,6 +34,7 @@ Examples:
 import sys
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -668,45 +669,65 @@ def generate_strings_cpp(
     lines.append("")
 
     # Per-language flat string blobs and offset tables.
-    # Non-English languages skip strings identical to English; their offset
-    # tables use bit 15 (0x8000) to flag "use English blob at offset & 0x7FFF".
+    # Bit 15 already selects the English blob. Use its spare space for
+    # identical strings shared by several languages, with the same decoder.
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
     en_strings = [translations[key][0] for key in string_keys]
-    en_offsets: List[int] = []
+    language_strings = {
+        code: [translations[key][index] for key in string_keys]
+        for index, code in enumerate(languages)
+        if code in compiled
+    }
+    common_strings: List[str] = []
+    common_offsets: Dict[str, int] = {}
+    offset = 0
+    for text in dict.fromkeys(en_strings):
+        common_offsets[text] = offset
+        common_strings.append(text)
+        offset += len(text.encode("utf-8")) + 1
+    occurrences = Counter(
+        text for code, strings in language_strings.items() if code != languages[0] for text in set(strings)
+    )
+    for text in sorted(occurrences, key=lambda text: (-occurrences[text], text)):
+        if occurrences[text] < 2 or text in common_offsets:
+            continue
+        length = len(text.encode("utf-8")) + 1
+        if offset + length > 0x7FFF:
+            continue
+        common_offsets[text] = offset
+        common_strings.append(text)
+        offset += length
 
     for lang_idx, code in enumerate(languages):
         if code not in compiled:
             continue
-        lang_strings = [translations[key][lang_idx] for key in string_keys]
+        lang_strings = language_strings[code]
         is_english = lang_idx == 0
 
         if is_english:
-            # Precompute byte offsets (UTF-8 encoded, +1 per string for null terminator)
-            offsets: List[int] = []
-            current_offset = 0
-            for s in lang_strings:
-                offsets.append(current_offset)
-                current_offset += len(s.encode("utf-8")) + 1
-            if current_offset > 0x7FFF:
+            offsets = [common_offsets[text] for text in lang_strings]
+            if offset > 0x7FFF:
                 raise ValueError(
-                    f"Language {code}: blob size ({current_offset} bytes) exceeds "
+                    f"Language {code}: blob size ({offset} bytes) exceeds "
                     "15-bit offset limit (32767)"
                 )
-            en_offsets = list(offsets)
-            blob_strings = lang_strings
+            blob_strings = common_strings
         else:
             offsets = []
             current_offset = 0
             blob_strings = []
-            for i, (s, en_s) in enumerate(zip(lang_strings, en_strings)):
-                if s == en_s:
-                    offsets.append(en_offsets[i] | 0x8000)
-                else:
-                    offsets.append(current_offset)
-                    current_offset += len(s.encode("utf-8")) + 1
-                    blob_strings.append(s)
+            local_offsets: Dict[str, int] = {}
+            for text in lang_strings:
+                if text in common_offsets:
+                    offsets.append(common_offsets[text] | 0x8000)
+                    continue
+                if text not in local_offsets:
+                    local_offsets[text] = current_offset
+                    current_offset += len(text.encode("utf-8")) + 1
+                    blob_strings.append(text)
+                offsets.append(local_offsets[text])
             if current_offset > 0x7FFF:
                 raise ValueError(
                     f"Language {code}: blob size ({current_offset} bytes) exceeds "

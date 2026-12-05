@@ -28,6 +28,9 @@ struct ReaderRenderSpec {
   bool embeddedStyle = true;
   uint8_t imageRendering = 0;
   bool focusReadingEnabled = false;
+  bool forceParagraphIndents = false;
+  bool guideReadingEnabled = false;
+  bool publisherPageNumbers = false;
   PublisherFonts publisherFonts = PublisherFonts::Off;
 };
 
@@ -45,6 +48,8 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   mix(static_cast<uint32_t>(spec.fontId));
   mix(static_cast<uint32_t>(spec.lineCompression * 1000.0f));
   mix(spec.extraParagraphSpacing);
+  mix(spec.paragraphIndentSpaces);
+  mix(spec.forceParagraphIndents);
   mix(static_cast<uint8_t>(spec.characterSpacing));
   mix(spec.wordSpacingPercent);
   mix(spec.paragraphAlignment);
