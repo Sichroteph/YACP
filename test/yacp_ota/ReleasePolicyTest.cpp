@@ -19,11 +19,20 @@ int main() {
   assert(!newer("v1.7.2-yacp.169", "1.7.2-yacp-tiny"));
   assert(newer("1.7.2-yacp.169", "1.7.2-yacp.168-xlarge"));
   assert(!newer("v1.7.2-yacp", "1.7.2-yacp-x4c-tiny"));
+  assert(parseVersion("2.1.0-yacp.10518-eego_a4", v, true));
+  assert(!parseVersion("2.1.0-yacp.10518-eego_a4", v));
+  assert(!parseVersion("2.1.0-yacp.10518-eego-a4", v, true));
+  assert(newer("v2.1.0-yacp.10519", "2.1.0-yacp.10518-eego_a4"));
+  assert(newer("v2.1.0-yacp", "2.1.0-yacp.10518-eego_a4"));
+  assert(!newer("v2.1.0-yacp.10518", "2.1.0-yacp.10518-eego_a4"));
+  assert(!newer("v2.1.0-yacp.10517", "2.1.0-yacp.10518-eego_a4"));
+  assert(!matchesVariant("YACP-2.1.0-yacp.10519-eego-a4.bin", "eego_a4"));
+  assert(!matchesVariant("YACP-2.1.0-yacp.10519-eego_a4.bin.sha256", "eego_a4"));
   char name[64];
-  for (const char* variant : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c", "x4c-xlarge"}) {
+  for (const char* variant : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c", "x4c-xlarge", "eego_a4"}) {
     assert(assetName(name, sizeof(name), "v1.7.2-yacp", variant));
     assert(matchesVariant(name, variant));
-    for (const char* other : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c", "x4c-xlarge"})
+    for (const char* other : {"tiny", "xlarge", "x4pro", "x4pro-xlarge", "x4c", "x4c-xlarge", "eego_a4"})
       if (std::strcmp(variant, other)) assert(!matchesVariant(name, other));
   }
   const char* classic = "YACP-2.0.0-yacp.785-X4-Classic.bin";

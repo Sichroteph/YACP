@@ -31,6 +31,7 @@ namespace BoardConfig {
  enum class DisplayController { UC8253, UC8279, UC8179 };
  struct Config { Board board; DisplayController displayController; uint8_t displayControllerVariant; } ACTIVE;
  bool isX4Pro() { return ACTIVE.board==Board::Pro; }
+ bool isX4Classic() { return ACTIVE.board==Board::Classic; }
 }
 struct GPIO { bool x3; bool deviceIsX3() const { return x3; } } gpio;
 struct FakeStorage {

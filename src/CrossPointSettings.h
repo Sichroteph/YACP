@@ -401,6 +401,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // E-ink refresh frequency (default 15 pages)
   uint8_t refreshFrequency = REFRESH_15;
   uint8_t refreshAction = REFRESH_FULL;
+#if FREEINK_DEVICE_X4CLASSIC
+  bool x4ClassicMagicFlash = true;
+#endif
   uint8_t hyphenationEnabled = 0;
 
   // Reader screen margin settings
@@ -424,7 +427,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Long-press Confirm function in EPUB reader (cycles through LONG_PRESS_MENU_FUNCTION values).
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
-  // Legacy EPUB commands are opt-in and remain inert on S3/Home-key boards.
+  // Menu and Back bindings are opt-in on C3 readers and X4 Classic.
   // 22 selects CrossPoint's Menu/Back behavior, 23 its Power behavior.
   uint8_t longPressBackAction = 22;
   uint8_t longPressMenuAction = 22;
@@ -641,6 +644,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   bool supportsUc8279MagicFlash() const;
   bool supportsMagicFlash() const;
   bool isMagicFlash() const;
+  void setMagicFlashMode(bool enabled);
   bool isTextAntiAliasingEnabled() const;
   uint8_t getRefreshFrequencySetting() const;
 };

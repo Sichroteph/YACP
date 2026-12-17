@@ -50,6 +50,9 @@ inline bool generated(Kind type, Directory directory, std::string_view name) {
   if (type != Kind::Epub) return false;
   return name == "book.bin" || name == "spine.bin.tmp" || name == "toc.bin.tmp" || name == ".items.bin" ||
          name == "css_rules.cache" || name == "css_rules.cache.tmp" || name == "css_rules.cache.bak" ||
+#if FREEINK_DEVICE_EEGO_A4
+         name == "cover_original_lv0057a8ff.bmp" || name == "cover_original_lv0057a8ff_crop.bmp" ||
+#endif
          name == "cover_original.bmp" || name == "cover_original_crop.bmp" ||
          name == "cover_legacy_v2.bmp" || name == "cover_legacy_v2_crop.bmp" || image(name);
 }

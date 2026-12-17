@@ -88,7 +88,7 @@ def generate():
         name = f"{family}_{size}_{style}"
         command = [sys.executable, str(CONVERTER), name, str(size)]
         command += [str(FONT_ROOT / "source" / font) for font in spec["fonts"]]
-        for interval in spec["intervals"]:
+        for interval in spec["intervals"] + spec.get("size_intervals", {}).get(str(size), []):
             command += ["--additional-intervals", interval]
         command += ["--2bit", "--compress", "--pnum", "--zopfli"]
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)

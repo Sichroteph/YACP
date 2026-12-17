@@ -1,4 +1,7 @@
 #include "SleepImageCache.h"
+#if FREEINK_DEVICE_EEGO_A4
+#include <BitmapHelpers.h>
+#endif
 #include <HalStorage.h>
 #include <Logging.h>
 #include <algorithm>
@@ -71,7 +74,14 @@ bool SleepImageCache::prepare(const char* source, const Spec& spec, uint8_t* scr
   put32(header_ + 16, spec.bufferBytes);
   put32(header_ + 20, static_cast<uint32_t>(size));
   put32(header_ + 24, sourceHash);
+#if FREEINK_DEVICE_EEGO_A4
+  // The legacy cached planes used a different gray quantizer.
+  const uint32_t profileHash =
+      hashBytes(BASIS, reinterpret_cast<const uint8_t*>(EEGO_A4_IMAGE_GRAY_TAG), sizeof(EEGO_A4_IMAGE_GRAY_TAG) - 1);
+  const uint32_t pathHash = hashBytes(profileHash, reinterpret_cast<const uint8_t*>(source), strlen(source));
+#else
   const uint32_t pathHash = hashBytes(BASIS, reinterpret_cast<const uint8_t*>(source), strlen(source));
+#endif
   put32(header_ + 28, pathHash);
   snprintf(path_, sizeof(path_), "%s/%08lx.bin", DIRECTORY, static_cast<unsigned long>(pathHash));
   prepared_ = writable_ = true;

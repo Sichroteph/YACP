@@ -23,12 +23,15 @@ def run(output, release_json=None):
             "-fsanitize=address,undefined", "-g", "-I", "src/network", "-I", "lib/JsonParser",
             "-I", "freeink-sdk/libs/network/JsonSax/include"]
     common = ["lib/JsonParser/ReleaseJsonParser.cpp", "freeink-sdk/libs/network/JsonSax/src/StreamingJsonParser.cpp"]
+    updater = [
+        "-I", str(output), "-I", "test/yacp_ota/stubs", "-I", "lib/Memory", "test/yacp_ota/OtaUpdaterTest.cpp",
+        "src/network/OtaUpdater.cpp", "src/network/OtaUpdateCheck.cpp", "src/network/OtaReleaseCatalog.cpp",
+        "src/network/FirmwareBoardTag.cpp",
+    ] + common + ["-lcrypto"]
     cases = {
         "policy": base + ["test/yacp_ota/ReleasePolicyTest.cpp"] + common,
-        "orchestration": base + ['-DCROSSPOINT_VERSION="1.7.2-yacp.169-tiny"',
-            "-I", str(output), "-I", "test/yacp_ota/stubs", "-I", "lib/Memory", "test/yacp_ota/OtaUpdaterTest.cpp",
-            "src/network/OtaUpdater.cpp", "src/network/OtaUpdateCheck.cpp", "src/network/OtaReleaseCatalog.cpp",
-            "src/network/FirmwareBoardTag.cpp"] + common + ["-lcrypto"],
+        "orchestration": base + ['-DCROSSPOINT_VERSION="1.7.2-yacp.169-tiny"'] + updater,
+        "eego-a4": base + ['-DCROSSPOINT_VERSION="2.1.0-yacp.10518-eego_a4"', "-DFREEINK_DEVICE_EEGO_A4=1"] + updater,
     }
     with (output / "run.log").open("x", encoding="utf-8") as log:
         for name, command in cases.items():

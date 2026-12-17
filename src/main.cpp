@@ -30,6 +30,9 @@
 #include <builtinFonts/all.h>
 #endif
 #include <esp_heap_caps.h>
+#if FREEINK_DEVICE_X4CLASSIC
+#include <esp_ota_ops.h>
+#endif
 #ifdef SIMULATOR
 #include <CredentialIntegrity.h>
 #else
@@ -50,6 +53,9 @@
 
 #include "WifiCredentialStore.h"
 #include "activities/boot_sleep/SleepActivity.h"
+#if FREEINK_DEVICE_EEGO_A4
+#include "activities/reader/ReaderAction.h"
+#endif
 #include "activities/reader/ReaderUtils.h"
 #include "util/BookPathMove.h"
 #include "util/BootTiming.h"
@@ -981,10 +987,20 @@ void setupDisplayAndFonts(bool seamless = false, bool alreadyInitialized = false
   LOG_DBG("MAIN", "Fonts setup");
 }
 
+#if FREEINK_DEVICE_X4CLASSIC
+// Keep the previous OTA slot available until the Classic reaches its first interactive frame.
+extern "C" bool verifyRollbackLater() { return true; }
+#endif
+
 void setup() {
+#if FREEINK_DEVICE_X4CLASSIC
+  BoardConfig::holdPowerRails();
+#endif
   wake_refresh_trace::begin("wake");
   boot_timing::started = millis();
+#if !FREEINK_DEVICE_X4CLASSIC
   BoardConfig::holdPowerRails();
+#endif
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -1084,6 +1100,19 @@ void setup() {
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
 #if FREEINK_MCU_C3 && !defined(SIMULATOR)
   const bool recoveryFirmwareMode = bootShortcut == boot_shortcut::Action::FirmwareUpdate;
+#elif FREEINK_DEVICE_X4CLASSIC
+  const auto& keys = BoardConfig::ACTIVE.input;
+  const auto chordHeld = [&keys]() {
+    return digitalRead(keys.down) == LOW && digitalRead(keys.power) == (keys.powerActiveHigh ? HIGH : LOW);
+  };
+  bool coldRecovery = false;
+  if (!isSilentReboot && esp_reset_reason() == ESP_RST_POWERON && chordHeld()) {
+    delay(8);
+    coldRecovery = chordHeld();
+  }
+  const bool recoveryFirmwareMode = !isSilentReboot &&
+                                    (coldRecovery || (wakeupReason == HalGPIO::WakeupReason::PowerButton &&
+                                                      gpio.isPressed(HalGPIO::BTN_DOWN)));
 #else
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
@@ -1119,6 +1148,7 @@ void setup() {
   boot_timing::mark(boot_timing::SdMount);
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   wake_refresh_trace::event("wake.cause", static_cast<int>(wakeupReason), wakeHoldVerified);
+#if !FREEINK_DEVICE_X4CLASSIC
   const bool allowPreview = isSleepWake && !isSilentReboot && !rebootedFromPanic &&
                             bootShortcut == boot_shortcut::Action::None && !recoveryFirmwareMode;
   const bool previewStoreReady = LegacyMigration::canPreviewSavedReaderPage();
@@ -1126,6 +1156,7 @@ void setup() {
       gpio.supportsReaderWakePreview() ? x3_wake::consume(allowPreview, wakeMoonBackground) : x3_wake::Snapshot{};
   wake_refresh_trace::event("wake.record", savedPage.page.valid, static_cast<int>(savedPage.page.transition),
                             savedPage.clickToWake);
+#endif
 #if defined(YACP_PERSONAL_GO)
   // Log before settings and migration so a timer wake that stops early is
   // distinguishable from a wake that never reached firmware setup.
@@ -1145,6 +1176,14 @@ void setup() {
       activityManager.goToFullScreenMessage(tr(STR_ERROR_GENERAL_FAILURE));
     return;
   }
+
+#if FREEINK_DEVICE_X4CLASSIC
+  HalSystem::checkPanic();
+  const bool classicSleepWake = isSleepWake && esp_reset_reason() == ESP_RST_DEEPSLEEP;
+  const bool allowPreview = classicSleepWake && !isSilentReboot && !rebootedFromPanic;
+  const bool previewStoreReady = allowPreview && LegacyMigration::canPreviewSavedReaderPage();
+  auto savedPage = x3_wake::consume(previewStoreReady, wakeMoonBackground);
+#endif
 
   // This is a display-only preview of this device's last committed reading
   // frame. A battery wake is POWERON and must still take the migration checks
@@ -1184,6 +1223,8 @@ void setup() {
   // Migration precedes every state/settings loader, including their resaves.
 #ifdef SIMULATOR
   const bool checkedSleepResume = false;
+#elif FREEINK_DEVICE_X4CLASSIC
+  const bool checkedSleepResume = classicSleepWake && !isSilentReboot && !rebootedFromPanic;
 #else
   // A normal deep-sleep wake keeps the same firmware and checked migration.
   const bool checkedSleepResume = esp_reset_reason() == ESP_RST_DEEPSLEEP;
@@ -1194,7 +1235,9 @@ void setup() {
                                                                                 : tr(STR_ERROR_GENERAL_FAILURE));
     return;
   }
+#if !FREEINK_DEVICE_X4CLASSIC
   HalSystem::checkPanic();
+#endif
   boot_timing::mark(boot_timing::DataCheck);
 
   const bool pendingBookMove = BookPathMove::hasPending();
@@ -1214,9 +1257,13 @@ void setup() {
   PowerHistory::begin(gpio.isUsbConnected());
   // The early paint already established a monochrome panel baseline. Use it
   // for a differential redraw even if we cannot adopt the cached reader page.
+#if FREEINK_DEVICE_X4CLASSIC
+  const bool isPersistedSleepWake = classicSleepWake && !APP_STATE.showBootScreen;
+#else
   const bool hasWakeFrame = wakeTextPage.valid || readerWakePreviewDisplayed;
   const bool isPersistedSleepWake =
       isSleepWake && !APP_STATE.showBootScreen && (!gpio.deviceIsX3() || checkedSleepResume || hasWakeFrame);
+#endif
 
   if (recoveryFirmwareMode) {
     LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
@@ -1231,6 +1278,19 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   const bool settingsLoaded = SETTINGS.loadFromFile();
+#if FREEINK_DEVICE_EEGO_A4
+  if (!settingsLoaded && !Storage.exists(CrossPointSettings::getFilePath())) {
+    SETTINGS.fontPointSize = 16;
+    SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+    SETTINGS.longPwrBtn = static_cast<uint8_t>(ReaderAction::Refresh);
+    SETTINGS.textAntiAliasing = 0;
+    SETTINGS.frontlightBrightness = 50;
+    SETTINGS.refreshAction = CrossPointSettings::REFRESH_FULL;
+    if (!SETTINGS.saveToFile()) {
+      LOG_ERR("MAIN", "Failed to save initial settings");
+    }
+  }
+#else
   const uint8_t initialRefreshAction = CrossPointSettings::defaultRefreshAction();
   if (!settingsLoaded && initialRefreshAction != CrossPointSettings::REFRESH_FULL &&
       !Storage.exists(CrossPointSettings::getFilePath())) {
@@ -1243,6 +1303,7 @@ void setup() {
       LOG_ERR("MAIN", "Failed to save first display-mode defaults");
     }
   }
+#endif
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -1896,6 +1957,19 @@ void loop() {
 
   const unsigned long activityStartTime = millis();
   const bool firstPaintReady = boot_timing::stamps[boot_timing::FirstPaint].load(std::memory_order_acquire) != 0;
+#if FREEINK_DEVICE_X4CLASSIC
+  static bool checkedOtaSlot = false;
+  const bool sdMounted = boot_timing::stamps[boot_timing::SdMount].load(std::memory_order_acquire) != 0;
+  if (firstPaintReady && sdMounted && !checkedOtaSlot) {
+    checkedOtaSlot = true;
+    esp_ota_img_states_t state;
+    const auto* running = esp_ota_get_running_partition();
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY &&
+        esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+      LOG_ERR("MAIN", "Could not confirm the booted OTA slot");
+    }
+  }
+#endif
   if (readerWakePreviewDisplayed && firstPaintReady && !wakePowerReleasePending) {
     const auto physical = wakeTurnButton.load(std::memory_order_acquire);
     if (physical != 0) {

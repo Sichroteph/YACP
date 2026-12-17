@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "YacpHomeActivity.h"
 #include "CrossPointState.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
@@ -29,8 +30,13 @@
 #include "activities/reader/BookStatsActivity.h"
 #include "activities/reader/DictionaryHistoryActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/lyra/LyraTheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+
+namespace {
+bool showHomeClippings() { return SETTINGS.uiTheme == CrossPointSettings::LYRA; }
+}  // namespace
 
 bool HomeActivity::showReadingStatsInMenu() const {
   // Cover Grid has its own tab layout.
@@ -40,6 +46,7 @@ bool HomeActivity::showReadingStatsInMenu() const {
 int HomeActivity::getMenuItemCount() const {
   int count = 6;  // Browser, Library, transfer, autonomy, dictionary history, settings
   if (showReadingStatsInMenu()) ++count;
+  if (showHomeClippings()) ++count;
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -57,7 +64,8 @@ HomeMenuLayout HomeActivity::getHomeMenuLayout() const {
   const int leading = SETTINGS.uiTheme == CrossPointSettings::CLASSIC ? metrics.verticalSpacing : 0;
   return homeMenuLayout(renderer.getScreenHeight(), std::max(bottom, metrics.buttonHintsHeight), metrics.homeTopPadding,
                         metrics.homeCoverTileHeight, metrics.homeMenuTopOffset, GUI.getMenuRowHeight(renderer),
-                        metrics.menuSpacing, getMenuItemCount() - bookRows, selectorIndex - bookRows, leading);
+                        LyraMetrics::compactHomeMenu(renderer) ? LyraMetrics::compactMenuSpacing : metrics.menuSpacing,
+                        getMenuItemCount() - bookRows, selectorIndex - bookRows, leading);
 }
 
 void HomeActivity::loadRecentBooks(int maxBooks) {
@@ -298,7 +306,7 @@ void HomeActivity::onEnter() {
   const auto base = static_cast<int>(recentBooks.size());
   selectorIndex = initialMenuItem == HomeMenuItem::NONE
                       ? 0
-                      : base + menuItemToIndex(initialMenuItem, slotItem(), showReadingStatsInMenu());
+                      : base + menuItemToIndex(initialMenuItem, slotItem(), showReadingStatsInMenu(), showHomeClippings());
 
   // Trigger first update
   requestUpdate();
@@ -360,7 +368,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, slotItem(), showReadingStatsInMenu())) {
+    switch (indexToMenuItem(menuIndex, slotItem(), showReadingStatsInMenu(), showHomeClippings())) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
@@ -378,6 +386,11 @@ void HomeActivity::loop() {
         break;
       case HomeMenuItem::DICTIONARY_HISTORY:
         if (auto activity = createDictionaryHistoryActivity(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), nullptr);
+        }
+        break;
+      case HomeMenuItem::SAVED_EXCERPTS:
+        if (auto activity = createHomeClippingBooks(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), nullptr);
         }
         break;
@@ -605,6 +618,10 @@ void HomeActivity::render(RenderLock&&) {
   std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES),      tr(STR_LIBRARY),      tr(STR_FILE_TRANSFER),
                                         tr(STR_POWER_STATS_TITLE), tr(STR_DICT_HISTORY), tr(STR_SETTINGS_TITLE)};
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Book, Book, Settings};
+  if (showHomeClippings()) {
+    menuItems.insert(menuItems.end() - 1, tr(STR_CLIPPINGS));
+    menuIcons.insert(menuIcons.end() - 1, Book);
+  }
   if (showReadingStatsInMenu()) {
     menuItems.insert(menuItems.begin() + 3, tr(STR_READING_STATS));
     menuIcons.insert(menuIcons.begin() + 3, Recent);

@@ -422,8 +422,7 @@ inline SettingInfo displayModeSetting() {
   setting.valueGetter = []() -> uint8_t { return SETTINGS.isMagicFlash() ? 0 : 1; };
   setting.valueSetter = [](uint8_t value) {
     if (value < 2 && (value == 1 || SETTINGS.supportsMagicFlash()))
-      SETTINGS.refreshAction =
-          value == 0 ? CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X : CrossPointSettings::REFRESH_FULL;
+      SETTINGS.setMagicFlashMode(value == 0);
   };
   return setting;
 }

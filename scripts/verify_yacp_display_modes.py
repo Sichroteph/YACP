@@ -25,32 +25,50 @@ def fixture(output, action=None):
     return sd
 
 
+def require_settings_screen(log, title):
+    assert f'Settings screen: {title}' in log, f'Expected settings screen: {title}'
+    assert 'Entering activity: Keyboard' not in log and 'Entering activity: Wifi' not in log, 'Wrong settings route'
+
+
 def ui(program, output):
     sd = fixture(output, 0)
+    # Home > Settings > Display > Screen refresh. Do not wrap Up into Network.
     start = ['1800:BACK:100'] + [f'{2600+i*500}:DOWN:100' for i in range(4)]
-    start += ['5100:CONFIRM:100', '6000:UP:100', '7000:CONFIRM:100']
-    actions = start + ['8000:CONFIRM:100', '9000:UP:100', '10000:CONFIRM:100',
-                      '11000:DOWN:100', '12000:CONFIRM:100', '13000:DOWN:100', '14000:CONFIRM:100',
-                      '15000:UP:100', '16000:UP:100', '17000:CONFIRM:100', '18000:DOWN:100',
-                      '19000:CONFIRM:100', '20000:CONFIRM:100', '21000:UP:100', '22000:BACK:100',
-                      '24000:BACK:100', '26000:QUIT']
-    simulate(program, output/'capture', sd, actions,
-             [(8500,'classic-help'), (9500,'magic-help'), (10500,'magic-locked'),
-              (14500,'smoothing-locked'), (19500,'classic-restored'), (22500,'cancelled')])
+    start += ['5100:CONFIRM:100', '6000:DOWN:100', '6500:CONFIRM:100',
+              '7200:DOWN:100', '7600:DOWN:100', '8100:CONFIRM:100']
+    actions = start + ['9000:DOWN:100', '9500:CONFIRM:100', '10500:UP:100', '11500:CONFIRM:100',
+                       '13000:UP:100', '13500:CONFIRM:100', '14500:BACK:100',
+                       '15000:DOWN:100', '15400:DOWN:100', '15800:DOWN:100', '16200:CONFIRM:100',
+                       '17200:BACK:100', '18000:UP:100', '18400:UP:100', '18800:CONFIRM:100',
+                       '19200:DOWN:100', '19600:CONFIRM:100', '21000:CONFIRM:100', '21400:UP:100',
+                       '21800:BACK:100', '23000:BACK:100', '23500:BACK:100', '25000:QUIT']
+    log = simulate(program, output/'capture', sd, actions,
+                   [(8700,'screen-refresh'), (10000,'classic-help'), (11000,'magic-help'),
+                    (12200,'magic-locked'), (14000,'cleanup-locked'), (16800,'smoothing-locked'),
+                    (20400,'classic-restored'), (22400,'cancelled')])
+    require_settings_screen(log, 'Display')
+    require_settings_screen(log, 'Screen refresh')
+    assert 'Settings selection: Screen refresh / Display mode' in log
+    assert 'Settings selection: Screen refresh / Cleanup interval' in log
+    assert 'Settings selection: Screen refresh / Text Anti-Aliasing' in log
     saved = json.loads((sd/'.crosspoint/settings.json').read_text())
     assert (saved['refreshAction'], saved['refreshFrequency'], saved['textAntiAliasing']) == (0,6,1), saved
 
     text = output/'text-style'
     sd = fixture(text, 2)
     actions = ['1800:BACK:100'] + [f'{2600+i*500}:DOWN:100' for i in range(4)]
-    actions += ['5100:CONFIRM:100','6000:CONFIRM:100','7000:DOWN:100','8000:CONFIRM:100',
-                '9000:CONFIRM:100','10000:CONFIRM:100','11000:CONFIRM:100','12000:CONFIRM:100',
-                '13000:DOWN:100','14000:DOWN:100','15000:DOWN:100','16000:DOWN:100',
-                '17000:CONFIRM:100','19000:QUIT']
-    simulate(program,text/'capture',sd,actions,[(16500,'aa-disabled'),(18000,'aa-still-disabled')])
+    actions += ['5100:CONFIRM:100', '6000:DOWN:100', '6400:DOWN:100', '6900:CONFIRM:100',
+                '7600:CONFIRM:100', '8500:DOWN:100', '9000:DOWN:100', '9500:DOWN:100',
+                '10500:RIGHT:100', '11000:RIGHT:100', '11500:RIGHT:100', '12000:RIGHT:100',
+                '13000:CONFIRM:100', '14500:BACK:100', '16000:BACK:100', '18000:QUIT']
+    log = simulate(program, text/'capture', sd, actions,
+                   [(12300,'aa-disabled'), (13800,'aa-still-disabled')])
+    require_settings_screen(log, 'Reader')
+    assert 'Entering activity: TextSettings' in log
     saved = json.loads((sd/'.crosspoint/settings.json').read_text())
     assert saved['textAntiAliasing'] == 1, 'Locked AA changed the saved Classic preference'
     assert saved['refreshAction'] == 2
+    assert (saved['focusReadingEnabled'], saved['hyphenationEnabled'], saved['embeddedStyle']) == (0,0,1), 'Wrong text-style row toggled'
 
 
 def api(program, output, board):

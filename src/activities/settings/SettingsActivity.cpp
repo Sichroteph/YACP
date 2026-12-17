@@ -137,6 +137,9 @@ StrId groupFor(SettingsSection section, const SettingInfo& setting) {
         case StrId::STR_TIME_TO_SLEEP:
           return StrId::STR_SLEEP_SCREEN;
         case StrId::STR_REFRESH_FREQ:
+#if FREEINK_DEVICE_EEGO_A4
+        case StrId::STR_EEGO_A4_CALIBRATE_DISPLAY:
+#endif
         case StrId::STR_DISPLAY_MODE:
         case StrId::STR_SUNLIGHT_FADING_FIX:
         case StrId::STR_TEXT_AA:
@@ -257,6 +260,9 @@ void SettingsActivity::rebuildSettings() {
   if (!BoardConfig::hasTouch())
     addAction(SettingsSection::Controls, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
   addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+#if FREEINK_DEVICE_EEGO_A4
+  addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+#endif
 
   for (auto& setting : all) {
     if (!visible(setting)) continue;
@@ -317,6 +323,7 @@ void SettingsActivity::onEnter() {
   syncQuickResumeTimeoutForSleepScreen(/*sleepScreenChanged=*/true, /*quickResumeTimeoutChanged=*/false);
 
   rebuildSettings();
+  LOG_DBG("SET", "Settings screen: %s", headerTitle());
 }
 
 // Rebuilds rowValues_/rowItems_ (label + actionValue) for settings.
@@ -362,7 +369,29 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
 }
 
 bool SettingsActivity::handleCustomInput() {
+#if FREEINK_DEVICE_EEGO_A4
+  const bool handled = optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+  // Replace the dialog only after its selection callback has returned.
+  if (calibrateRequested) {
+    calibrateRequested = false;
+    RenderLock lock;
+    renderer.clearScreen();
+    GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+    const auto median = display.calibrateVcom();
+    const char* const done[] = {tr(STR_OK_BUTTON)};
+    char result[96];
+    if (median) {
+      snprintf(result, sizeof(result), "%s (VCOM 0x%02X)", tr(STR_DONE), static_cast<unsigned>(median));
+    }
+    optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY), median ? result : tr(STR_ERROR_GENERAL_FAILURE),
+                            done, 1, 0, nullptr);
+    redrawCalibrationBackground = true;
+    requestUpdate();
+  }
+  return handled;
+#else
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+#endif
 }
 
 void SettingsActivity::toggleSelectedSetting() {
@@ -373,6 +402,7 @@ void SettingsActivity::toggleSelectedSetting() {
   }
 
   const auto& setting = settings[selectedSetting];
+  LOG_DBG("SET", "Settings selection: %s / %s", headerTitle(), I18N.get(setting.nameId));
   const auto hint = refreshHint(setting);
   if (hint != StrId::STR_NONE_OPT ||
       (setting.nameId == StrId::STR_DICTIONARY && setting.enumStringValues.size() == 1)) {
@@ -463,8 +493,10 @@ void SettingsActivity::toggleSelectedSetting() {
       } else {
         const auto enumLabels = setting.enumLabels();
         const bool unavailableMagic = displayMode && !SETTINGS.supportsMagicFlash();
+        static constexpr StrId x3ModeHints[] = {StrId::STR_REFRESH_HINT_MAGIC, StrId::STR_REFRESH_HINT_FULL};
+        const StrId* hints = displayMode && gpio.deviceIsX3() ? x3ModeHints : nullptr;
         optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), cur,
-                         std::move(onSelect), nullptr, unavailableMagic ? 1 : 0,
+                         std::move(onSelect), hints, unavailableMagic ? 1 : 0,
                          unavailableMagic ? tr(STR_MAGIC_FLASH_UNAVAILABLE) : nullptr);
       }
       requestUpdate();
@@ -482,6 +514,14 @@ void SettingsActivity::toggleSelectedSetting() {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
 
     switch (setting.action) {
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay: {
+        const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+        optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT),
+                                options, 2, 0, [this](int selected) { calibrateRequested = selected == 1; });
+        return;
+      }
+#endif
       case SettingAction::OpenGroup: {
         auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, section, setting.nameId);
         if (!activity) {
@@ -899,6 +939,14 @@ void SettingsActivity::drawFooter() {
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
+#if FREEINK_DEVICE_EEGO_A4
+  if (redrawCalibrationBackground) {
+    redrawCalibrationBackground = false;
+    renderer.clearScreen();
+    drawChrome();
+    renderUi();
+  }
+#endif
   if (std::exchange(redrawFontPopupBackground, false) && optionPopup.isActive()) {
     renderer.clearScreen();
     drawChrome();

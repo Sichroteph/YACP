@@ -1,0 +1,264 @@
+CrossPoint #4799 progress-window support (31e1329b), FreeInk 25c6c6c7, 0e50c8a0,
+the scoped cdc110f6 no-op optimization, and the A4 display waits of 6143da08.
+Keep ordinary YACP UC8179 refresh, A4 display tables outside progress, and manual VCOM.
+
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -904,8 +904,18 @@
+   Serial.printf("[EPD] displayWindow %u,%u %ux%u\n", x, y, w, h);
+ #endif
+-  if (_inverted || _inversionDirty) {
+-    // A window diff would need an inverted controller baseline for just the
+-    // requested region. A full refresh is simpler and keeps every driver
+-    // correct without a second framebuffer.
++  // These drivers keep the complete displayed OLD plane in controller RAM.
++  bool invertWindow = false;
++#ifdef EINK_DISPLAY_SINGLE_BUFFER_MODE
++#if FREEINK_DRIVER_UC8279C
++  invertWindow = _inverted && _driver == &uc8279cA4Driver();
++#elif FREEINK_DRIVER_UC8279_X4
++  invertWindow = _inverted && _driver == &uc8279X4Driver();
++#endif
++#if FREEINK_DRIVER_UC8179
++  invertWindow |= _inverted && _driver == &uc8179Driver() &&
++                  (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4Pro || BoardConfig::isX4Classic());
++#endif
++#endif
++  if (_inversionDirty || (_inverted && !invertWindow)) {
+     displayBuffer(FAST_REFRESH, turnOffScreen);
+     return;
+@@ -913,5 +923,7 @@
+   syncPendingAsync();
+ #ifdef EINK_DISPLAY_SINGLE_BUFFER_MODE
++  if (invertWindow) invertBytes(frameBuffer, bufferSize);
+   _driver->displayWindow(_bus, frameBuffer, nullptr, x, y, w, h, turnOffScreen);
++  if (invertWindow) invertBytes(frameBuffer, bufferSize);
+   _shadowValid = false;
+ #else
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.h
+@@ -25,4 +25,6 @@
+   void controllerIdle(EpdBus& bus) override;
+   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
++  void displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y, uint16_t w,
++                     uint16_t h, bool turnOff) override;
+   // Overlay (anti-aliased text) uses stock's reader "Gray3" path: the B/W base
+   // and its gray masks go out as a transition from the previous Gray3 page, so
+@@ -66,5 +68,5 @@
+   void loadFullLut(EpdBus& bus);
+   void loadHalfFullLut(EpdBus& bus);
+-  void loadFastLut(EpdBus& bus, bool longToBlack = false);
++  void loadFastLut(EpdBus& bus, bool longToBlack, bool holdBlack);
+   void loadGrayLut(EpdBus& bus);
+   void writeFrame(EpdBus& bus, uint8_t command, const uint8_t* fb, bool invert = false);
+@@ -83,5 +85,5 @@
+   void refresh(EpdBus& bus, const uint8_t* bwBaseline = nullptr, bool runIdleHook = false);
+   // display() without ending the idle hook's lifetime, for use inside displayGray().
+-  void displayBw(EpdBus& bus, const uint8_t* fb, RefreshMode mode);
++  void displayBw(EpdBus& bus, const uint8_t* fb, RefreshMode mode, bool holdBlack = false);
+   void clearIdleHook() {
+     _idleHook = nullptr;
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.cpp
+@@ -32,4 +32,14 @@
+ constexpr uint8_t CMD_TCON = 0xe1;
+ 
++void waitForA4(EpdBus& bus, const char* tag, bool refresh = false) {
++#if FREEINK_DEVICE_EEGO_A4
++  // FreeInk 6143da08: a floating BUSY reads high; allow the operation to finish.
++  bus.waitActiveLow(tag, refresh ? 1200 : 150, refresh ? 3000 : 1000);
++#else
++  (void)refresh;
++  bus.waitBusy(tag);
++#endif
++}
++
+ constexpr uint16_t CONTROLLER_HEIGHT = 600;
+ constexpr uint16_t PADDING_ROWS = 48;
+@@ -154,5 +164,5 @@
+   if (_screenOn) {
+     bus.cmd(CMD_POWER_OFF);
+-    bus.waitBusy(" A4 power-off");
++    waitForA4(bus, " A4 power-off");
+     _screenOn = false;
+   }
+@@ -198,5 +208,5 @@
+   fillControllerRam(bus, CMD_DTM1, 0xff);
+   bus.cmd(CMD_POWER_ON);
+-  bus.waitBusy(" A4 power-on");
++  waitForA4(bus, " A4 power-on");
+   _screenOn = true;
+   _grayControllerMode = session != Session::Bw;
+@@ -206,5 +216,5 @@
+   if (_screenOn) return;
+   bus.cmd(CMD_POWER_ON);
+-  bus.waitBusy(" A4 power-on");
++  waitForA4(bus, " A4 power-on");
+   _screenOn = true;
+ }
+@@ -236,5 +246,5 @@
+ }
+ 
+-void Uc8279cA4Driver::loadFastLut(EpdBus& bus, const bool longToBlack) {
++void Uc8279cA4Driver::loadFastLut(EpdBus& bus, const bool longToBlack, const bool holdBlack) {
+   const uint8_t* const lut[] = {A4_UC8279C_FAST_LUT_20, A4_UC8279C_FAST_LUT_21, A4_UC8279C_FAST_LUT_22,
+                                 A4_UC8279C_FAST_LUT_23, A4_UC8279C_FAST_LUT_24};
+@@ -251,4 +261,6 @@
+       if (i == 3) record[2] = static_cast<uint8_t>(0x80 | A4_UC8279C_FAST_DARK_END_WHITE_FRAMES);
+     }
++    // Hold static black pixels in the progress header between updates.
++    if (holdBlack && i == 4) memcpy(record, A4_UC8279C_FAST_LUT_21, sizeof(record));
+     bus.cmdData(static_cast<uint8_t>(CMD_LUT_VCOM + i), record, sizeof(record));
+   }
+@@ -316,5 +328,5 @@
+     }
+   }
+-  if (!refreshDone) bus.waitBusy(" A4 refresh");
++  if (!refreshDone) waitForA4(bus, " A4 refresh", true);
+   _lastRefreshMs = millis();
+   // The next differential update diffs against this baseline.
+@@ -373,5 +385,19 @@
+ }
+ 
+-void Uc8279cA4Driver::displayBw(EpdBus& bus, const uint8_t* fb, const RefreshMode mode) {
++void Uc8279cA4Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t*, uint16_t, uint16_t, uint16_t,
++                                   uint16_t, bool) {
++  // A4 scans the whole display. The retained B/W image selects which pixels change.
++  _overlayPass = true;
++  displayBw(bus, fb, RefreshMode::Fast, true);
++  clearIdleHook();
++}
++
++void Uc8279cA4Driver::displayBw(EpdBus& bus, const uint8_t* fb, const RefreshMode mode, const bool holdBlack) {
++  // A pending overlay may already have replaced the saved frame with an undisplayed base.
++  if (holdBlack && mode == RefreshMode::Fast && !_firstRefreshPending && !_redriveAfterGray && !_gray3HistoryValid &&
++      !_grayControllerMode && !_basePending && _grayBase && _grayBase != fb &&
++      memcmp(_grayBase, fb, static_cast<size_t>(_widthBytes) * _height) == 0) {
++    return;
++  }
+   // The Gray3 history, while valid, is what the panel shows.
+   const bool afterGray3 = _gray3HistoryValid && _gray3Code;
+@@ -395,5 +421,5 @@
+   if (fast) {
+     // Stock's production fast (DU) waveform.
+-    loadFastLut(bus, pageAfterUi);
++    loadFastLut(bus, pageAfterUi, holdBlack && !_redriveAfterGray && !afterGray3);
+   } else {
+     // HALF is CrossPoint's periodic ghost-cleanup cadence on this target.
+@@ -752,5 +778,5 @@
+   fillControllerRam(bus, CMD_DTM2, 0x00);
+   bus.cmd(CMD_DISPLAY_REFRESH);
+-  bus.waitBusy(" A4 refresh");
++  waitForA4(bus, " A4 refresh", true);
+   refresh(bus);
+ 
+@@ -766,9 +792,9 @@
+   ensurePowerOn(bus);
+   bus.cmd(CMD_DISPLAY_REFRESH);
+-  bus.waitBusy(" A4 refresh");
++  waitForA4(bus, " A4 refresh", true);
+   // Stock re-seeds the old plane white before powering off.
+   fillControllerRam(bus, CMD_DTM1, 0xff);
+   bus.cmd(CMD_POWER_OFF);
+-  bus.waitBusy(" A4 power-off");
++  waitForA4(bus, " A4 power-off");
+   _screenOn = false;
+   _redriveAfterGray = true;
+@@ -794,5 +820,5 @@
+   if (!_screenOn || _basePending || millis() - _lastRefreshMs < IDLE_POWER_OFF_MS) return;
+   bus.cmd(CMD_POWER_OFF);
+-  bus.waitBusy(" A4 power-off");
++  waitForA4(bus, " A4 power-off");
+   _screenOn = false;
+ }
+@@ -801,5 +827,5 @@
+   if (_screenOn) {
+     bus.cmd(CMD_POWER_OFF);
+-    bus.waitBusy(" A4 power-off");
++    waitForA4(bus, " A4 power-off");
+     _screenOn = false;
+   }
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
+@@ -73,4 +73,6 @@
+ 
+   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
++  void displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y, uint16_t w,
++                     uint16_t h, bool turnOff) override;
+   bool displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+   void displayFinish(EpdBus& bus, const uint8_t* fb) override;
+@@ -112,5 +114,6 @@
+   bool _readerRefresh = false;
+   void initController(EpdBus& bus);
+-  void startBwRefresh(EpdBus& bus, bool fast);
++  bool startBw(EpdBus& bus, const uint8_t* fb, RefreshMode mode, bool turnOff, bool window);
++  void startBwRefresh(EpdBus& bus, bool fast, bool window = false);
+   void configureDirectGrayscale(EpdBus& bus);
+   void restoreBwConfiguration(EpdBus& bus);
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
+@@ -381,5 +381,19 @@
+ }
+ 
+-bool Uc8179Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
++void Uc8179Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t, uint16_t, uint16_t,
++                                 uint16_t, bool turnOff) {
++  const bool pro = BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4Pro;
++  if (!(pro || BoardConfig::isX4Classic()) || _redriveAfterGray || _textAaRestoreOwed || _directGrayOnPanel) {
++    display(bus, fb, prev, RefreshMode::Fast, turnOff);
++    return;
++  }
++  if (startBw(bus, fb, RefreshMode::Fast, turnOff, true)) displayFinish(bus, fb);
++}
++
++bool Uc8179Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t*, RefreshMode mode, bool turnOff) {
++  return startBw(bus, fb, mode, turnOff, false);
++}
++
++bool Uc8179Driver::startBw(EpdBus& bus, const uint8_t* fb, RefreshMode mode, bool turnOff, bool window) {
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+@@ -393,5 +407,4 @@
+   _directGrayPass = false;
+   _directGrayPlanes = 0;
+-  (void)prev;
+   _bwPlanesSynced = false;
+   _absoluteGrayPlanes = false;
+@@ -448,5 +461,5 @@
+   _redriveAfterGray = false;
+ 
+-  startBwRefresh(bus, fast);
++  startBwRefresh(bus, fast, window);
+   _pendingPartial = fast;
+   _pendingTurnOff = turnOff;
+@@ -455,5 +468,5 @@
+ }
+ 
+-void Uc8179Driver::startBwRefresh(EpdBus& bus, bool fast) {
++void Uc8179Driver::startBwRefresh(EpdBus& bus, bool fast, bool window) {
+   // --- Refresh setup (exact OEM order) -----------------------------------------
+   bus.cmd(CMD_VCOM_DATA_INTERVAL);
+@@ -465,5 +478,6 @@
+   bus.data(fast ? _cfg.tssetFast : _cfg.tsset);  // fast 0x5A (frame lever) / full 0x1E
+   bus.cmd(CMD_PANEL_SETTING);
+-  bus.data(static_cast<uint8_t>(_cfg.psr0 & 0xDF));  // 0x1F: REG cleared -> OTP + SHL
++  const bool holdUnchanged = fast && window;
++  bus.data(holdUnchanged ? _cfg.psr0 : static_cast<uint8_t>(_cfg.psr0 & 0xDF));
+   bus.data(_cfg.psr1);
+   if (fast) {
+@@ -474,4 +488,15 @@
+     bus.cmd(CMD_GATE_SCAN);
+     bus.data(_cfg.gateScan);  // 0xE1 <- 0x02
++  }
++
++  if (holdUnchanged) {
++    // The full scan uses the stable #4799 tables for changed pixels only.
++    const uint8_t held[42] = {0x00, 0x0A, 0x00, 0x00, 0x00, 0x01};
++    for (uint8_t table = 0; table < 4; ++table) {
++      bus.cmd(kGrayPreBwMid[table][0]);
++      bus.data(table == 1 ? held : &kGrayPreBwMid[table][1], sizeof(held));
++    }
++    bus.cmd(0x24);
++    bus.data(held, sizeof(held));
+   }
+ 

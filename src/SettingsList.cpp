@@ -46,7 +46,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context, std::optional<StrId
                             StrId::STR_PAGES_30, StrId::STR_NEVER, StrId::STR_PAGES_60},
                            "refreshFrequency", StrId::STR_CAT_DISPLAY));
     emit(homeThemeSetting());
+#if !FREEINK_DEVICE_EEGO_A4
     emit(displayModeSetting());
+#endif
     emit(SettingInfo::Enum(StrId::STR_MENU_RECENT_BOOKS, &CrossPointSettings::recentBooksView,
                            {StrId::STR_LIST_VIEW, StrId::STR_GRID_VIEW}, "recentBooksView", StrId::STR_CAT_DISPLAY));
     if (!BoardConfig::hasTouch())
@@ -203,11 +205,13 @@ void forEachBaseSetting(SettingVisitor visit, void* context, std::optional<StrId
                             StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION, StrId::STR_CHANGE_FONT_SIZE},
                            "longPressButtonBehavior", StrId::STR_CAT_CONTROLS));
     emit(buildLongPressMenuSetting());
-#if FREEINK_MCU_C3
+#if FREEINK_MCU_C3 || FREEINK_DEVICE_X4CLASSIC
     emit(readerCommandSetting(StrId::STR_EPUB_HOLD_MENU, &CrossPointSettings::longPressMenuAction,
                               "longPressMenuAction", true));
     emit(readerCommandSetting(StrId::STR_EPUB_HOLD_BACK, &CrossPointSettings::longPressBackAction,
                               "longPressBackAction", true));
+#endif
+#if FREEINK_MCU_C3
     emit(readerCommandSetting(StrId::STR_EPUB_SHORT_POWER, &CrossPointSettings::readerShortPowerAction,
                               "readerShortPowerAction", false));
     emit(SettingInfo::Enum(

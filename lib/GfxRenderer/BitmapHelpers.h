@@ -13,6 +13,19 @@ struct BmpHeader;
 uint8_t quantize(int gray, int x, int y);
 uint8_t quantizeSimple(int gray);
 uint8_t quantize1bit(int gray, int x, int y);
+
+#if FREEINK_DEVICE_EEGO_A4
+// Optical gray levels reported by FreeInk's UC8279C driver for the EEGO A4.
+inline constexpr uint8_t EEGO_A4_IMAGE_GRAYS[4] = {0, 87, 168, 255};
+inline constexpr char EEGO_A4_IMAGE_GRAY_TAG[] = "_lv0057a8ff";
+
+inline uint8_t quantizeA4PanelLevel(int value, int& levelValue) {
+  uint8_t level = 0;
+  while (level < 3 && value * 2 >= EEGO_A4_IMAGE_GRAYS[level] + EEGO_A4_IMAGE_GRAYS[level + 1]) ++level;
+  levelValue = EEGO_A4_IMAGE_GRAYS[level];
+  return level;
+}
+#endif
 int adjustPixel(int gray);
 
 struct GrayPlanePixel {
@@ -151,6 +164,9 @@ class AtkinsonDitherer {
     uint8_t quantized;
     int quantizedValue;
     if (originalThresholds) {
+#if FREEINK_DEVICE_EEGO_A4
+      quantized = quantizeA4PanelLevel(adjusted, quantizedValue);
+#else
       if (adjusted < 43) {
         quantized = 0;
         quantizedValue = 0;
@@ -164,6 +180,7 @@ class AtkinsonDitherer {
         quantized = 3;
         quantizedValue = 255;
       }
+#endif
     } else {  // Legacy panel tuning; slightly darker midtones.
       if (adjusted < 30) {
         quantized = 0;
@@ -266,6 +283,9 @@ class FloydSteinbergDitherer {
     uint8_t quantized;
     int quantizedValue;
     if (originalThresholds) {
+#if FREEINK_DEVICE_EEGO_A4
+      quantized = quantizeA4PanelLevel(adjusted, quantizedValue);
+#else
       if (adjusted < 43) {
         quantized = 0;
         quantizedValue = 0;
@@ -279,6 +299,7 @@ class FloydSteinbergDitherer {
         quantized = 3;
         quantizedValue = 255;
       }
+#endif
     } else {  // Legacy panel tuning; slightly darker midtones.
       if (adjusted < 30) {
         quantized = 0;

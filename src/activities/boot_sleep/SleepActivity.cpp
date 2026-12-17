@@ -71,7 +71,9 @@ HalDisplay::GrayscaleMode sleepGrayscaleMode(const GfxRenderer& renderer) {
 bool sleepUsesNativeThresholds(const GfxRenderer& renderer) {
   return SETTINGS.sleepScreenCoverFilter == CrossPointSettings::ADAPTIVE_GRAYSCALE ||
          (renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
+#if !FREEINK_DEVICE_EEGO_A4
           display.getController() == HalDisplay::Controller::SSD1677 &&
+#endif
           SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER);
 }
 

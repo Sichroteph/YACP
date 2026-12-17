@@ -45,7 +45,8 @@ inline bool parseVersion(const char* p, Version& result, bool embedded = false) 
 #endif
   if (*p && (!embedded || (std::strcmp(p, "-tiny") && std::strcmp(p, "-xlarge") &&
                            std::strcmp(p, "-x4pro-tiny") && std::strcmp(p, "-x4pro-xlarge") &&
-                           std::strcmp(p, "-x4c-tiny") && std::strcmp(p, "-x4c-xlarge")))) return false;
+                           std::strcmp(p, "-x4c-tiny") && std::strcmp(p, "-x4c-xlarge") &&
+                           std::strcmp(p, "-eego_a4")))) return false;
   result = parsed;
   return true;
 }

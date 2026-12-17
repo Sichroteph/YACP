@@ -15,7 +15,7 @@ from check_yacp_source import assert_canonical, build_lock, source_manifest
 from patch_yacp_sdk import apply_patches
 
 ROOT = Path(__file__).resolve().parents[1]
-ENVIRONMENTS = ("tiny", "x4pro", "x4c")
+ENVIRONMENTS = ("tiny", "x4pro", "x4c", "eego_a4")
 SIMULATORS = ("simulator", "simulator_x3", "simulator_x4_pro", "simulator_x4_pro_uc8279", "simulator_x4_classic")
 X3_WAKE_ONLY_FLAG = "-DYACP_X3_WAKE_ONLY_TEST=1"
 X3_WAKE_FIRST_TURN_FLAG = "-DYACP_X3_WAKE_ONLY_TEST=2"

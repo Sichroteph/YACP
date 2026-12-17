@@ -58,6 +58,8 @@ const char* OtaUpdater::firmwareVariant() {
 #else
   return "x4c";
 #endif
+#elif FREEINK_DEVICE_EEGO_A4
+  return "eego_a4";
 #elif FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4
 #ifdef YACP_XLARGE
   return "xlarge";

@@ -1,4 +1,4 @@
-"""Exercise X3 periodic reinforcement and explicit cleanup on isolated cards."""
+"""Check selected X3 refresh passes and cleanup on isolated cards, not physical waveforms."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -45,10 +45,12 @@ def scenario(program, output, board, aa, action, kind, power_saving=False):
     log = (output / 'run.log').read_text()
     periodic = log.count('Periodic X3 reinforcement')
     assert (periodic >= 3) if board == 'x3' and action else periodic == 0, (output, periodic)
-    double_passes = log.count('Magic Flash passes=2')
-    assert (double_passes >= 3) if board == 'x3' and action else double_passes == 0, (output, double_passes)
+    # The log reports the selected count, not completed panel passes or their physical effect.
+    three_pass_selections = log.count('Magic Flash passes=3 ')
+    assert (three_pass_selections >= 3) if board == 'x3' and action else three_pass_selections == 0, (output, three_pass_selections)
     if board == 'x3' and action:
-        assert 'Magic Flash passes=2 grayscale=1' not in log, 'Magic Flash must not add text grays'
+        # These fixtures contain no images, so image grays cannot explain this selection.
+        assert 'Magic Flash passes=3 grayscale=1' not in log, 'Text-only Magic Flash selected grayscale; check effective AA and simulator capabilities'
     assert log.count('Reader cleanup (remaining=0)') >= 2, 'Initial and explicitly requested cleanup required'
     with Image.open(output / 'before.bmp') as before, Image.open(output / 'manual.bmp') as after:
         assert ImageChops.difference(before.convert('RGB'), after.convert('RGB')).getbbox() is None
@@ -60,7 +62,7 @@ def scenario(program, output, board, aa, action, kind, power_saving=False):
         with Image.open(path) as picture:
             picture.save(path.with_suffix('.png'))
     return {'kind': kind, 'antialiasing': aa, 'action': action, 'reinforcements': periodic,
-            'double_passes': double_passes,
+            'three_pass_selections': three_pass_selections,
             'explicit_cleanup_unchanged_pixels': True, 'passed': True}
 
 

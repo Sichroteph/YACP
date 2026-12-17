@@ -161,6 +161,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["frontButtonRight"] = frontButtonRight;
   doc["readerFrontButtonsEnabled"] = readerFrontButtonsEnabled;
   doc["sideButtonLongPress"] = sideButtonLongPress;
+#if FREEINK_DEVICE_X4CLASSIC
+  doc["x4ClassicMagicFlash"] = x4ClassicMagicFlash;
+#endif
   doc["longPressBackAction"] = longPressBackAction;
   doc["longPressMenuAction"] = longPressMenuAction;
   doc["longPwrBtn"] = longPwrBtn;
@@ -223,6 +226,10 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // gates the effective mode on the detected panel. Explicit saved choices
   // below win, including Classic and both historical reinforcement IDs.
   refreshAction = defaultRefreshAction();
+#if FREEINK_DEVICE_X4CLASSIC
+  // The earlier Classic trial stored its choice separately from C3/Pro settings.
+  x4ClassicMagicFlash = doc["x4ClassicMagicFlash"] | (doc["x4ClassicMagicFlashTest"] | true);
+#endif
   const int storedDateSynced = doc["clockDateHasBeenSynced"] | 0;
   clockDateHasBeenSynced = storedDateSynced == 1 ? 1 : 0;
   const int storedLineHeight = doc["lineHeightPercent"] | 0;
@@ -541,6 +548,14 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
+#if FREEINK_DEVICE_EEGO_A4
+  // The A4 trials stored Magic Flash as a cleanup action. Keep cadence and
+  // smoothing as stored, and persist the ordinary display mode on migration.
+  if (refreshAction != REFRESH_FULL) {
+    refreshAction = REFRESH_FULL;
+    needsResave = true;
+  }
+#endif
   if (needsResave) {
     LOG_DBG("CPS", "Resaving settings to update format");
     requestResave();
@@ -613,7 +628,7 @@ unsigned long CrossPointSettings::getSleepTimeoutMs() const {
 }
 
 int CrossPointSettings::getRefreshFrequency() const {
-  switch (getRefreshFrequencySetting()) {
+  switch (BoardConfig::isX4Classic() ? refreshFrequency : getRefreshFrequencySetting()) {
     case REFRESH_1:
       return 1;
     case REFRESH_5:
@@ -641,19 +656,37 @@ uint8_t CrossPointSettings::defaultRefreshAction() {
 }
 
 bool CrossPointSettings::supportsUc8279MagicFlash() const {
-  return (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 || BoardConfig::isX4Pro()) &&
+  return (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 || BoardConfig::isX4Pro() ||
+          BoardConfig::isX4Classic()) &&
          BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279 &&
          BoardConfig::ACTIVE.displayControllerVariant == 0x68;
 }
 
 bool CrossPointSettings::supportsMagicFlash() const { return gpio.deviceIsX3() || supportsUc8279MagicFlash(); }
 
-bool CrossPointSettings::isMagicFlash() const {
-  return supportsMagicFlash() &&
-         (refreshAction == REFRESH_BW_REINFORCEMENT || refreshAction == REFRESH_BW_REINFORCEMENT_2X);
+void CrossPointSettings::setMagicFlashMode(bool enabled) {
+#if FREEINK_DEVICE_EEGO_A4
+  (void)enabled;
+  refreshAction = REFRESH_FULL;
+#elif FREEINK_DEVICE_X4CLASSIC
+  x4ClassicMagicFlash = enabled;
+#else
+  refreshAction = enabled ? REFRESH_BW_REINFORCEMENT_2X : REFRESH_FULL;
+#endif
 }
 
-bool CrossPointSettings::isTextAntiAliasingEnabled() const { return !isMagicFlash() && textAntiAliasing; }
+bool CrossPointSettings::isMagicFlash() const {
+#if FREEINK_DEVICE_X4CLASSIC
+  return x4ClassicMagicFlash && supportsUc8279MagicFlash();
+#else
+  return supportsMagicFlash() &&
+         (refreshAction == REFRESH_BW_REINFORCEMENT || refreshAction == REFRESH_BW_REINFORCEMENT_2X);
+#endif
+}
+
+bool CrossPointSettings::isTextAntiAliasingEnabled() const {
+  return (BoardConfig::isX4Classic() || !isMagicFlash()) && textAntiAliasing;
+}
 
 uint8_t CrossPointSettings::getRefreshFrequencySetting() const { return isMagicFlash() ? REFRESH_1 : refreshFrequency; }
 

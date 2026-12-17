@@ -2144,14 +2144,12 @@ void CrossPointWebServer::handlePostSettings() {
       server->send(400, "text/plain", tr(STR_MAGIC_FLASH_UNAVAILABLE));
       return;
     }
-    SETTINGS.refreshAction = doc["displayMode"].as<int>() == 0 ? CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X
-                                                               : CrossPointSettings::REFRESH_FULL;
+    SETTINGS.setMagicFlashMode(doc["displayMode"].as<int>() == 0);
     applied++;
-  } else if (SETTINGS.supportsMagicFlash() && doc["refreshAction"].is<int>()) {
+  } else if (!BoardConfig::isX4Classic() && SETTINGS.supportsMagicFlash() && doc["refreshAction"].is<int>()) {
     const int legacyMode = doc["refreshAction"].as<int>();
     if (legacyMode >= 0 && legacyMode <= 2) {
-      SETTINGS.refreshAction =
-          legacyMode == 0 ? CrossPointSettings::REFRESH_FULL : CrossPointSettings::REFRESH_BW_REINFORCEMENT_2X;
+      SETTINGS.setMagicFlashMode(legacyMode != 0);
       applied++;
     }
   }

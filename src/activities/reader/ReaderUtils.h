@@ -249,6 +249,8 @@ inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputMan
 // renderer.waitRefreshComplete() and must rebuild the differential baseline
 // before the next page turn (the tiled grayscale cleanup does).
 inline bool needsPeriodicReinforcement(const GfxRenderer& renderer, int remaining, bool textPage = true) {
+  // Classic applies the panel waveform only after the reader checks the page and boot state.
+  if (BoardConfig::isX4Classic()) return false;
   // A live mode change must not wait out the previous Classic countdown.
   const int deadline = SETTINGS.isMagicFlash() && remaining > 0 ? 1 : remaining;
   return reader_refresh::select(deadline, SETTINGS.supportsMagicFlash(), renderer.grayscaleCapabilities().supported(),

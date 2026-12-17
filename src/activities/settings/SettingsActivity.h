@@ -44,6 +44,9 @@ enum class SettingAction {
   PowerStats,
   BackupStats,
   OpenGroup,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -227,6 +230,10 @@ class SettingsActivity final : public UiListActivity {
   int listCount() const override { return static_cast<int>(settings.size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+#if FREEINK_DEVICE_EEGO_A4
+  bool calibrateRequested = false;
+  bool redrawCalibrationBackground = false;
+#endif
   bool handleCustomInput() override;
   const char* headerTitle() const override;
   void drawFooter() override;

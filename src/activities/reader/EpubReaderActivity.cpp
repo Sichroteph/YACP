@@ -528,10 +528,10 @@ void EpubReaderActivity::goReaderHome() {
 
 void EpubReaderActivity::acceptReadingPage() {
   if (!readingPagePending.exchange(false, std::memory_order_acquire)) return;
-  if (readingSession && SETTINGS.trackReadingStats && !readingCovered && overlay == Overlay::None &&
-      footnoteDepth == 0) {
-    readingSession->pageShown(readingPageShownAt.load(std::memory_order_relaxed));
-  }
+  if (!SETTINGS.trackReadingStats || readingCovered || overlay != Overlay::None || footnoteDepth != 0) return;
+  // X3 cover wake can skip loading the session to display the retained page quickly.
+  if (!readingSession && gpio.deviceIsX3()) ensureReadingSession();
+  if (readingSession) readingSession->pageShown(readingPageShownAt.load(std::memory_order_relaxed));
 }
 
 void EpubReaderActivity::pauseReadingSession() {
@@ -1208,17 +1208,19 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-#if FREEINK_MCU_C3
+#if FREEINK_MCU_C3 || FREEINK_DEVICE_X4CLASSIC
+  // TXT and Markdown share this reader. Keep their Classic controls unchanged.
+  const bool useEpubHoldActions = FREEINK_MCU_C3 || FsHelpers::hasEpubExtension(std::string_view{bookPath});
   const auto menuAction = readerMenuAction(SETTINGS.longPressMenuAction);
   const auto backAction = readerMenuAction(SETTINGS.longPressBackAction);
-  const bool hasMenuOverride = supportedReaderAction(menuAction);
+  const bool hasMenuOverride = useEpubHoldActions && supportedReaderAction(menuAction);
   // A disabled Menu hold keeps the ordinary release-to-menu behavior.
   if (!endOfBookMenuOpen && hasMenuOverride && menuAction != ReaderAction::Ignore &&
       mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 600)) {
     executeReaderAction(menuAction);
     return;
   }
-  if (!endOfBookMenuOpen && supportedReaderAction(backAction) &&
+  if (!endOfBookMenuOpen && useEpubHoldActions && supportedReaderAction(backAction) &&
       mappedInput.wasLongPressed(MappedInputManager::Button::Back, 1000)) {
     executeReaderAction(backAction);
     return;
@@ -2834,10 +2836,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool requestedReinforcement = reinforcementRequested;
   reinforcementRequested = false;
   const bool manualRefreshPending = forcedRefreshPending;
-  const bool needsTextGrayscale =
+  const bool classicMagicPage = BoardConfig::isX4Classic() && SETTINGS.isMagicFlash() && !pageHasImages &&
+                                !display.isInverted() && overlay == Overlay::None && footnoteDepth == 0 &&
+                                !manualRefreshPending && pagesUntilFullRefresh > 0 &&
+                                boot_timing::stamps[boot_timing::FirstPaint].load(std::memory_order_acquire) != 0;
+#if defined(SIMULATOR) && defined(SIMULATOR_DEVICE_X3)
+  // The host has no physical wake preview, but X3 text still uses its effective AA policy.
+  const bool normalTextGrayscale = SETTINGS.isTextAntiAliasingEnabled();
+#else
+  const bool normalTextGrayscale =
       gpio.supportsReaderWakePreview() ? SETTINGS.isTextAntiAliasingEnabled() : SETTINGS.textAntiAliasing != 0;
+#endif
+  const bool needsTextGrayscale = normalTextGrayscale && !classicMagicPage;
   paintedTextPage = {};
-  if (gpio.supportsReaderWakePreview() && !needsTextGrayscale && !page->hasImages() && overlay == Overlay::None &&
+  if (gpio.supportsReaderWakePreview() && !normalTextGrayscale && !page->hasImages() && overlay == Overlay::None &&
       footnoteDepth == 0) {
     paintedTextPage = {0,
                        page->visibleTextOffset,
@@ -2944,6 +2956,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   } else {
     if (manualReinforcement) {
       renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
+      pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    } else if (classicMagicPage) {
+      ReaderUtils::displayNoFlashReinforcement(renderer, false, true, &reinforcementInterrupt);
       pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
     } else {
       ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, false, true, false,

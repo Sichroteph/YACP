@@ -67,7 +67,8 @@ int main() {
   bus.clear();
   assert(driver.displayMonochromeReinforcement(bus, next.data(), false));
   assert(count(bus, 0x12) == 1 && count(bus, 0x02) == 0 && driver._isScreenOn);
-  for (auto board : {BoardConfig::Board::XteinkX4Pro, BoardConfig::Board::XteinkX4}) {
+  for (auto board : {BoardConfig::Board::XteinkX4Pro, BoardConfig::Board::XteinkX4,
+                     BoardConfig::Board::XteinkX4Classic}) {
     BoardConfig::ACTIVE.board = board;
     for (uint8_t variant : {0x00, 0x01, 0x02, 0x03, 0x67, 0x69, 0xFF}) {
       bus.clear();
@@ -90,8 +91,18 @@ int main() {
     assert(!driver.displayMonochromeReinforcement(bus, first.data(), false) && bus.writes.empty());
   }
   BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8279;
-  for (auto board : {BoardConfig::Board::XteinkX4Classic, BoardConfig::Board::XteinkX3,
-                     BoardConfig::Board::XteinkX3Uc8279, BoardConfig::Board::Sticky}) {
+  BoardConfig::ACTIVE.board = BoardConfig::Board::XteinkX4Classic;
+  Uc8279X4Driver classic;
+  bus.clear();
+  assert(!classic.displayMonochromeReinforcement(bus, first.data(), true) && bus.writes.empty());
+  classic.display(bus, first.data(), nullptr, RefreshMode::Full, true);
+  bus.clear();
+  for (int pass = 0; pass < 3; ++pass) {
+    assert(classic.displayMonochromeReinforcement(bus, next.data(), true));
+  }
+  assert(count(bus, 0x12) == 3 && count(bus, 0x20) == 3);
+  for (auto board : {BoardConfig::Board::XteinkX3, BoardConfig::Board::XteinkX3Uc8279,
+                     BoardConfig::Board::Sticky}) {
     BoardConfig::ACTIVE.board = board;
     bus.clear();
     assert(!driver.displayMonochromeReinforcement(bus, first.data(), false) && bus.writes.empty());

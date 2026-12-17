@@ -200,7 +200,7 @@ class YacpHomeMenu final : public UiListActivity {
         }
         break;
       case 7:
-        if (auto activity = makeUniqueNoThrow<YacpClippingBooks>(renderer, mappedInput)) {
+        if (auto activity = createHomeClippingBooks(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), nullptr);
         }
         break;
@@ -233,6 +233,10 @@ class YacpHomeMenu final : public UiListActivity {
   }
 };
 }  // namespace
+
+std::unique_ptr<Activity> createHomeClippingBooks(GfxRenderer& renderer, MappedInputManager& input) {
+  return makeUniqueNoThrow<YacpClippingBooks>(renderer, input);
+}
 
 void YacpHomeActivity::onEnter() {
   Activity::onEnter();

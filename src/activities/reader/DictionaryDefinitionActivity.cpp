@@ -30,6 +30,18 @@
 
 namespace {
 
+// Inspect decoded page text without allocating a second copy of the definition.
+bool fontCoversDefinitionText(const EpdFontFamily& font, const char* text) {
+  auto* cursor = reinterpret_cast<const unsigned char*>(text);
+  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+    if (cp == '\n' || cp == '\r' || cp == '\t' || cp == DICTIONARY_PLAIN_HEADWORD_MARKER) continue;
+    if (!font.hasCodepoint(cp) || !font.hasCodepoint(cp, EpdFontFamily::BOLD) ||
+        !font.hasCodepoint(cp, EpdFontFamily::ITALIC) || !font.hasCodepoint(cp, EpdFontFamily::BOLD_ITALIC))
+      return false;
+  }
+  return true;
+}
+
 // Longest measurable/drawable span. Wrapped lines stay under the screen width
 // (far below this); only pathological unbreakable tokens are split at this cap.
 constexpr size_t MAX_LINE_BYTES = 191;
@@ -175,13 +187,19 @@ void DictionaryDefinitionActivity::onEnter() {
 
 bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const bool forcePlain) {
   std::replace(next.text.begin(), next.text.end(), '\0', '\n');
-  next.fontId = chooseDefinitionFont(next.text);
+  // Styled pages decode entities and discard hidden markup before checking coverage.
+  const std::string empty;
+  next.fontId = chooseDefinitionFont(htmlDefinition ? empty : next.text);
   if (htmlDefinition && !forcePlain && next.text.size() <= MAX_STYLED_HTML_BYTES && layoutHtmlPages(next)) return true;
   if (htmlDefinition) {
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
     next.text = htmlToPlainText(std::move(next.text), DICTIONARY_PLAIN_HEADWORD_MARKER);
+    next.fontId = chooseDefinitionFont(next.text);
   }
-  return wrapText(next);
+  const bool ready = wrapText(next);
+  LOG_DBG("DICT", "Definition plain font=%d reader=%d pages=%d", next.fontId, SETTINGS.getReaderFontId(),
+          next.totalPages);
+  return ready;
 }
 
 void DictionaryDefinitionActivity::onExit() {
@@ -202,17 +220,9 @@ int DictionaryDefinitionActivity::chooseDefinitionFont(const std::string& text) 
   const auto reader = fonts.find(readerFont);
   const auto compact = fonts.find(YACP_ATKINSONNEXT_12_FONT_ID);
   if (reader == fonts.end() || compact == fonts.end() ||
-      reader->second.getSizeInPixels() <= compact->second.getSizeInPixels()) return readerFont;
-  auto* cursor = reinterpret_cast<const unsigned char*>(text.c_str());
-  while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
-    if (cp == '\n' || cp == '\r' || cp == '\t') continue;
-    // The prototype conservatively preserves the book font for HTML entities.
-    if ((htmlDefinition && cp == '&') || !compact->second.hasCodepoint(cp) ||
-        !compact->second.hasCodepoint(cp, EpdFontFamily::BOLD) ||
-        !compact->second.hasCodepoint(cp, EpdFontFamily::ITALIC) ||
-        !compact->second.hasCodepoint(cp, EpdFontFamily::BOLD_ITALIC)) return readerFont;
-  }
-  return YACP_ATKINSONNEXT_12_FONT_ID;
+      reader->second.getSizeInPixels() <= compact->second.getSizeInPixels())
+    return readerFont;
+  return fontCoversDefinitionText(compact->second, text.c_str()) ? YACP_ATKINSONNEXT_12_FONT_ID : readerFont;
 }
 
 DictionaryDefinitionActivity::BodyArea DictionaryDefinitionActivity::bodyArea() const {
@@ -270,6 +280,38 @@ bool DictionaryDefinitionActivity::layoutHtmlPages(Definition& next) {
                                 static_cast<uint16_t>(body.height), pages, next.fontId)) {
     return false;
   }
+  if (next.fontId == YACP_ATKINSONNEXT_12_FONT_ID && next.fontId != SETTINGS.getReaderFontId()) {
+    const auto& font = renderer.getFontMap().at(next.fontId);
+    bool covered = true;
+    for (const auto& page : pages) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() == TAG_PageLine) {
+          const auto* block = static_cast<const PageLine&>(*element).getBlock();
+          for (uint16_t i = 0; i < block->wordCount(); ++i) {
+            if (!fontCoversDefinitionText(font, block->wordText(i))) covered = false;
+          }
+          for (const auto& ruby : block->getRubyTexts()) {
+            if (!fontCoversDefinitionText(font, ruby.c_str())) covered = false;
+          }
+        } else if (element->getTag() == TAG_PageDropCap &&
+                   !fontCoversDefinitionText(font, static_cast<const PageDropCap&>(*element).getText())) {
+          covered = false;
+        }
+        if (!covered) break;
+      }
+      if (!covered) break;
+    }
+    if (!covered) {
+      // Release all compact page arenas before rebuilding with the book font.
+      pages.clear();
+      next.fontId = SETTINGS.getReaderFontId();
+      if (!buildDictionaryHtmlPages(renderer, definition, static_cast<uint16_t>(body.width),
+                                    static_cast<uint16_t>(body.height), pages, next.fontId))
+        return false;
+    }
+  }
+  LOG_DBG("DICT", "Definition HTML font=%d reader=%d pages=%u", next.fontId, SETTINGS.getReaderFontId(),
+          static_cast<unsigned>(pages.size()));
   definition.clear();
   definition.shrink_to_fit();
   next.totalPages = static_cast<int>(pages.size());

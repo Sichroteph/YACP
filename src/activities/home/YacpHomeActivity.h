@@ -6,6 +6,8 @@
 #include "activities/Activity.h"
 #include "components/themes/BaseTheme.h"
 
+std::unique_ptr<Activity> createHomeClippingBooks(GfxRenderer& renderer, MappedInputManager& input);
+
 // A bounded recent-book snapshot lives for this screen only. Progress uses
 // CrossPoint's cached metadata reader for the selected book, with no library scan.
 class YacpHomeActivity final : public Activity {

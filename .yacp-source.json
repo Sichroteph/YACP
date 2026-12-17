@@ -6,7 +6,9 @@
   "sdk_patches": [
     "001-rtc-write-verification.patch",
     "004-bq27220-current.patch",
-    "006-yacp-display-2.1rc.patch"
+    "006-yacp-display-2.1rc.patch",
+    "009-eego-a4-manual-vcom.patch",
+    "010-progress-window-refresh.patch"
   ],
   "hardware": {
     "tiny": [
@@ -18,6 +20,9 @@
     ],
     "x4c": [
       "X4 Classic"
+    ],
+    "eego_a4": [
+      "EEGO A4"
     ]
   },
   "product_remote": "https://github.com/Sichroteph/YACP.git",

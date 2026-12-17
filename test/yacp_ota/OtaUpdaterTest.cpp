@@ -11,6 +11,7 @@
 #include "HttpDownloader.h"
 #include "OtaUpdater.h"
 #include "FirmwareFlasher.h"
+#include <BoardConfig.h>
 
 static std::string response;
 static std::string betaResponse, secondPage, requestedDownload;
@@ -89,7 +90,14 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& callba
   return result.complete;
 }
 int HttpDownloader::lastStatus() { return lastDownloadStatus; }
-uint16_t firmware_flash::runningPartitionChipId() { return 5; }  // ESP32-C3
+static constexpr bool isA4 =
+#if FREEINK_DEVICE_EEGO_A4
+    true;
+#else
+    false;
+#endif
+
+uint16_t firmware_flash::runningPartitionChipId() { return isA4 ? 9 : 5; }
 
 static std::string hash(const std::vector<uint8_t>& image) {
   unsigned char digest[32]; SHA256(image.data(),image.size(),digest);
@@ -193,7 +201,72 @@ static void rejected(OtaUpdater::OtaUpdaterError error) {
   OtaUpdater updater; assert(updater.checkForUpdate()==OtaUpdater::OK);
   assert(updater.installUpdate() == error && bootPartition == &runningPartition && !streamOpen);
 }
+static void checkA4() {
+  using Channel = OtaUpdater::Channel;
+  constexpr char stableTag[] = "v2.1.0-yacp";
+  constexpr char a4Asset[] = "YACP-2.1.0-yacp-eego_a4.bin";
+  constexpr char a4Board[] = "CROSSPOINT-BOARD-V1:eego_a4;";
+  setup("2.1.0-yacp-eego_a4", a4Asset, a4Board, 9);
+  const auto sum = hash(downloadImage);
+  const auto own = asset(stableTag, a4Asset, sum);
+  const auto other = asset(stableTag, "YACP-2.1.0-yacp.10531-x4c.bin", sum) + "," +
+                     asset(stableTag, "YACP-2.1.0-yacp.10532-x4pro.bin", sum) + "," +
+                     asset(stableTag, "YACP-2.1.0-yacp.10533-tiny.bin", sum);
+  response = release(stableTag, other + "," + own, false, false);
+  OtaUpdater updater;
+  assert(updater.checkForUpdate(Channel::Stable) == OtaUpdater::OK && updater.isUpdateNewer());
+  assert(updater.getLatestVersion() == "2.1.0-yacp");
+  assert(updater.installUpdate() == OtaUpdater::OK);
+  assert(requestedDownload.ends_with(std::string("/") + stableTag + "/" + a4Asset));
+  assert(bootPartition == &inactivePartition && inactiveImage == downloadImage && HttpFixture::cdnRequests == 1);
+
+  constexpr char betaTag[] = "v2.1.0-yacp.10521";
+  constexpr char betaAsset[] = "YACP-2.1.0-yacp.10521-eego_a4.bin";
+  setup("2.1.0-yacp.10521-eego_a4", betaAsset, a4Board, 9);
+  const auto betaSum = hash(downloadImage);
+  const auto older = release("v2.1.0-yacp.10517", asset("v2.1.0-yacp.10517", "YACP-2.1.0-yacp.10517-eego_a4.bin", betaSum));
+  const auto same = release("v2.1.0-yacp.10518", asset("v2.1.0-yacp.10518", "YACP-2.1.0-yacp.10518-eego_a4.bin", betaSum));
+  const auto draft = release("v2.1.0-yacp.10530", asset("v2.1.0-yacp.10530", "YACP-2.1.0-yacp.10530-eego_a4.bin", betaSum), true);
+  betaResponse = "[" + older + "," + draft + "," + release(stableTag, own, false, false) + "," +
+      release(betaTag, other + "," + asset(betaTag, betaAsset, betaSum)) + "]";
+  assert(updater.checkForUpdate(Channel::Beta) == OtaUpdater::OK && updater.isUpdateNewer());
+  assert(updater.getLatestVersion() == "2.1.0-yacp.10521" && updater.installUpdate() == OtaUpdater::OK);
+  assert(requestedDownload.ends_with(std::string("/") + betaTag + "/" + betaAsset));
+  assert(bootPartition == &inactivePartition && inactiveImage == downloadImage);
+
+  for (const auto& releaseEntry : {older, same}) {
+    betaResponse = "[" + releaseEntry + "]";
+    assert(updater.checkForUpdate(Channel::Beta) == OtaUpdater::OK && !updater.isUpdateNewer());
+    const unsigned before = downloadCalls;
+    assert(updater.installUpdate() == OtaUpdater::UPDATE_OLDER_ERROR && downloadCalls == before);
+  }
+  response = release(stableTag, other, false, false);
+  assert(updater.checkForUpdate(Channel::Stable) == OtaUpdater::NO_UPDATE && !updater.isUpdateNewer());
+  betaResponse = "[" + release(betaTag, other) + "," + draft + "]";
+  assert(updater.checkForUpdate(Channel::Beta) == OtaUpdater::NO_UPDATE && !updater.isUpdateNewer());
+
+  const auto reject = [&](const char* board, uint8_t chip, auto error) {
+    setup("2.1.0-yacp-eego_a4", a4Asset, board, chip);
+    response = release(stableTag, own, false, false);
+    rejected(error);
+    assert(aborts == 1 && !imageEnded);
+  };
+  reject("CROSSPOINT-BOARD-V1:x4pro;", 9, OtaUpdater::WRONG_DEVICE_ERROR);
+  reject(a4Board, 5, OtaUpdater::WRONG_DEVICE_ERROR);
+  setup("2.1.0-yacp-eego_a4", a4Asset, a4Board, 9);
+  response = release(stableTag, own, false, false);
+  HttpFixture::interrupt = true;
+  rejected(OtaUpdater::HTTP_ERROR);
+  assert(aborts == 1 && !imageEnded);
+  std::puts("EEGO A4 Stable and Beta OTA: passed (mixed catalogues, exact suffix, rollback prevention, install and abort)");
+}
+
 int main(int argc, char** argv) {
+  if constexpr (isA4) {
+    assert(argc == 1);
+    checkA4();
+    return 0;
+  }
   if (argc==2) {
     std::ifstream file(argv[1]); assert(file);
     response.assign(std::istreambuf_iterator<char>(file),{});

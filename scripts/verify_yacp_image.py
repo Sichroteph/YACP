@@ -24,6 +24,7 @@ PROFILES = {
     "x4pro-xlarge": (9, "x4pro", "x4pro-xlarge"),
     "x4c": (9, "x4c", "x4c-tiny"),
     "x4c-xlarge": (9, "x4c", "x4c-xlarge"),
+    "eego_a4": (9, "eego_a4", "eego_a4"),
 }
 OTA_SLOT_BYTES = 0x640000  # Both application slots in partitions.csv.
 
@@ -65,7 +66,7 @@ def verify(data, environment, version):
     embedded_version, project = string_at(48), string_at(80)
     if project != "YACP" or embedded_version != version + "-" + suffix:
         raise ValueError(f"Unexpected application identity: {project} {embedded_version}")
-    tags = {m.decode("ascii") for m in re.findall(rb"CROSSPOINT-BOARD-V1:([a-z0-9]+);", data)}
+    tags = {m.decode("ascii") for m in re.findall(rb"CROSSPOINT-BOARD-V1:([a-z0-9_]+);", data)}
     if tags != {board}:
         raise ValueError(f"Missing or conflicting board tags: {sorted(tags)}")
     return {"project": project, "embedded_version": embedded_version, "board": board,

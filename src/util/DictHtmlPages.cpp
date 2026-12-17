@@ -1,6 +1,7 @@
 #include "DictHtmlPages.h"
 
 #include <Arduino.h>
+#include <Epub/htmlEntities.h>
 #include <Epub/parsers/ChapterHtmlSlimParser.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -175,7 +176,22 @@ bool writeNormalizedXhtml(const std::string& html, HalFile& file) {
     if (c == '&') {
       size_t entityEnd = 0;
       if (isEntityRef(html, i, &entityEnd)) {
-        if (!out.append(html.data() + i, entityEnd - i + 1)) return false;
+        // XML only knows five named entities. Decode the existing HTML table
+        // here, then escape XML syntax so the chapter parser keeps the styles.
+        const char* decoded = lookupHtmlEntity(html.data() + i, entityEnd - i + 1);
+        if (decoded) {
+          for (const char* c = decoded; *c; ++c) {
+            if (*c == '&') {
+              if (!out.append("&amp;")) return false;
+            } else if (*c == '<') {
+              if (!out.append("&lt;")) return false;
+            } else if (*c == '>') {
+              if (!out.append("&gt;")) return false;
+            } else if (!out.append(*c))
+              return false;
+          }
+        } else if (!out.append(html.data() + i, entityEnd - i + 1))
+          return false;
         i = entityEnd + 1;
       } else {  // bare ampersand ("Tom & Jerry")
         if (!out.append("&amp;")) return false;
@@ -193,7 +209,8 @@ bool writeNormalizedXhtml(const std::string& html, HalFile& file) {
 }  // namespace
 
 bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definition, const uint16_t viewportWidth,
-                              const uint16_t viewportHeight, std::vector<std::unique_ptr<Page>>& pagesOut, const int fontId) {
+                              const uint16_t viewportHeight, std::vector<std::unique_ptr<Page>>& pagesOut,
+                              const int fontId) {
   if (ESP.getFreeHeap() < MIN_STYLED_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_STYLED_MAX_ALLOC) {
     LOG_ERR("DHTML", "Low heap for styled definition (%u free, %u max block)", ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());

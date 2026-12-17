@@ -48,7 +48,7 @@ class HomeActivity final : public Activity {
   const bool cleanInitialRefresh;
 
   // Convert HomeMenuItem to menu index (used in onEnter)
-  static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot, bool showReadingStats) {
+  static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot, bool showReadingStats, bool showClippings) {
     int i = 0;
     if (item == HomeMenuItem::FILE_BROWSER) return i;
     ++i;
@@ -66,12 +66,14 @@ class HomeActivity final : public Activity {
     ++i;
     if (item == HomeMenuItem::DICTIONARY_HISTORY) return i;
     ++i;
+    if (item == HomeMenuItem::SAVED_EXCERPTS) return showClippings ? i : 0;
+    if (showClippings) ++i;
     if (item == HomeMenuItem::SETTINGS_MENU) return i;
     return 0;
   }
 
   // Convert menu index to HomeMenuItem (used in loop)
-  static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot, bool showReadingStats) {
+  static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot, bool showReadingStats, bool showClippings) {
     int i = 0;
     if (idx == i++) return HomeMenuItem::FILE_BROWSER;
     if (idx == i++) return HomeMenuItem::LIBRARY;
@@ -80,6 +82,7 @@ class HomeActivity final : public Activity {
     if (showReadingStats && idx == i++) return HomeMenuItem::READING_STATS;
     if (idx == i++) return HomeMenuItem::POWER_STATS;
     if (idx == i++) return HomeMenuItem::DICTIONARY_HISTORY;
+    if (showClippings && idx == i++) return HomeMenuItem::SAVED_EXCERPTS;
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;
     return HomeMenuItem::NONE;
   }

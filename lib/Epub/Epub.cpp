@@ -1,4 +1,7 @@
 #include "Epub.h"
+#if FREEINK_DEVICE_EEGO_A4
+#include <BitmapHelpers.h>
+#endif
 
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
@@ -802,8 +805,15 @@ const std::string& Epub::getLanguage() const {
 }
 
 std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
+#if FREEINK_DEVICE_EEGO_A4
+  const auto coverFileName =
+      std::string("cover") +
+      (originalThresholds ? std::string("_original") + EEGO_A4_IMAGE_GRAY_TAG : "_legacy_v2") +
+      (cropped ? "_crop" : "");
+#else
   const auto coverFileName =
       std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") + (cropped ? "_crop" : "");
+#endif
   return cachePath + "/" + coverFileName + ".bmp";
 }
 

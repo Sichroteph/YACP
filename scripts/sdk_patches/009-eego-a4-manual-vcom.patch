@@ -1,0 +1,338 @@
+FreeInk SDK f588436f, manual EEGO A4 calibration only (CrossPoint #4813).
+Keep YACP A4 sleep and reading paths. Do not schedule background measurements.
+
+--- a/libs/display/FreeInkDisplay/src/bus/EpdBus.h
++++ b/libs/display/FreeInkDisplay/src/bus/EpdBus.h
+@@ -159,4 +159,9 @@
+ 
+   // Wait for a refresh/operation to finish using the configured (or given) polarity.
++#if FREEINK_DEVICE_EEGO_A4
++  void readHalfDuplex(uint8_t c, uint8_t* out, uint8_t len);
++  enum class WaitResult : uint8_t { Complete, Missing, Stuck };
++  WaitResult waitActiveLow(const char* tag, uint16_t missingMs, uint16_t timeoutMs);
++#endif
+   void waitBusy(const char* tag = nullptr);
+   void waitBusy(BusyPolarity p, const char* tag = nullptr);
+@@ -234,4 +239,7 @@
+   SPISettings _spi;
+   BusyPolarity _busy = BusyPolarity::ActiveHigh;
++#if FREEINK_DEVICE_EEGO_A4
++  int8_t _spiMiso = -1;
++#endif
+   uint32_t _spiHz = 20000000;
+   int8_t _coCs = -1;
+--- a/libs/display/FreeInkDisplay/src/bus/EpdBus.cpp
++++ b/libs/display/FreeInkDisplay/src/bus/EpdBus.cpp
+@@ -150,4 +150,7 @@
+   NoLightSleepLockGuard noLightSleepLock(*this);
+   _pins = pins;
++#if FREEINK_DEVICE_EEGO_A4
++  _spiMiso = spiMiso;
++#endif
+   _spiHz = spiHz;
+   _busy = busy;
+@@ -292,4 +295,76 @@
+ #endif
+ }
++
++#if FREEINK_DEVICE_EEGO_A4
++void EpdBus::readHalfDuplex(uint8_t c, uint8_t* out, uint8_t len) {
++  NoLightSleepLockGuard noLightSleepLock(*this);
++  SPI.end();
++  pinMode(_pins.sclk, OUTPUT);
++  digitalWrite(_pins.sclk, LOW);
++  pinMode(_pins.mosi, OUTPUT);
++  const auto clock = [this](bool sample) {
++    delayMicroseconds(2);
++    digitalWrite(_pins.sclk, HIGH);
++    delayMicroseconds(2);
++    const bool bit = sample && digitalRead(_pins.mosi) == HIGH;
++    digitalWrite(_pins.sclk, LOW);
++    return bit;
++  };
++  digitalWrite(_pins.dc, LOW);
++  digitalWrite(_pins.cs, LOW);
++  for (uint8_t i = 0; i < 8; ++i, c <<= 1) {
++    digitalWrite(_pins.mosi, (c & 0x80) ? HIGH : LOW);
++    clock(false);
++  }
++  digitalWrite(_pins.dc, HIGH);
++  pinMode(_pins.mosi, INPUT_PULLUP);
++  for (uint8_t k = 0; k < len; ++k) {
++    uint8_t b = 0;
++    for (uint8_t i = 0; i < 8; ++i) b = static_cast<uint8_t>((b << 1) | (clock(true) ? 1 : 0));
++    out[k] = b;
++  }
++  digitalWrite(_pins.cs, HIGH);
++  {
++    SpiApbLockGuard spiPmLock(*this);
++    SPI.begin(_pins.sclk, _spiMiso, _pins.mosi, _pins.cs);
++  }
++  pinMode(_pins.cs, OUTPUT);
++  digitalWrite(_pins.cs, HIGH);
++}
++
++EpdBus::WaitResult EpdBus::waitActiveLow(const char* tag, uint16_t missingMs, uint16_t timeoutMs) {
++  const unsigned long start = millis();
++  // An idle HIGH by itself cannot confirm completion. Keep sampling throughout
++  // the fallback interval so even a late assertion must finish before returning.
++  bool asserted = isBusy();
++  while (!asserted && millis() - start < missingMs) {
++    delay(millis() - start < 100 ? 1 : 10);
++    asserted = isBusy();
++  }
++  auto result = asserted ? WaitResult::Complete : WaitResult::Missing;
++  if (asserted) {
++    bool longWait = false;
++    do {
++      busyIdle(longWait, LOW, 10);
++      if (!longWait && millis() - start > BUSY_WAIT_HOOK_THRESHOLD_MS) {
++        longWait = true;
++        if (_busyWaitBeginHook) _busyWaitBeginHook();
++      }
++      if (millis() - start >= timeoutMs && isBusy()) {
++        result = WaitResult::Stuck;
++        break;
++      }
++    } while (isBusy());
++    if (longWait && _busyWaitBeginHook && _busyWaitEndHook) _busyWaitEndHook();
++  }
++  if (tag && Serial) {
++    const char* status = result == WaitResult::Complete ? "complete" :
++                         result == WaitResult::Missing ? "timed (no BUSY)" : "timeout (BUSY low)";
++    Serial.printf("[%lu]   Wait %s: %s (%lu ms)\n", millis(), status, tag, millis() - start);
++  }
++  return result;
++}
++
++#endif
+ 
+ void EpdBus::waitBusy(const char* tag) { waitBusy(_busy, tag); }
+--- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
++++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+@@ -336,4 +336,7 @@
+ 
+   // Power management
++#if FREEINK_DEVICE_EEGO_A4
++  uint8_t calibrateVcom();
++#endif
+   void deepSleep();
+ 
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -1319,4 +1319,14 @@
+ }
+ 
++#if FREEINK_DEVICE_EEGO_A4
++uint8_t FreeInkDisplay::calibrateVcom() {
++  auto& a4 = uc8279cA4Driver();
++  if (_driver != &a4) return 0;
++  DisplayPmLock pmLock;
++  syncPendingAsync();
++  return static_cast<Uc8279cA4Driver&>(a4).calibrateVcom(_bus);
++}
++#endif
++
+ void FreeInkDisplay::deepSleep() {
+   cancelGrayscalePass();
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.h
+@@ -16,4 +16,7 @@
+   Uc8279cA4Driver();
+ 
++#if FREEINK_DEVICE_EEGO_A4
++  uint8_t calibrateVcom(EpdBus& bus);
++#endif
+   uint32_t spiHz() const override;
+   BusyPolarity busyPolarity() const override { return BusyPolarity::ActiveLow; }
+@@ -62,4 +65,7 @@
+ 
+  private:
++#if FREEINK_DEVICE_EEGO_A4
++  uint8_t _vcom = 0x32;
++#endif
+   void hardwareReset(EpdBus& bus);
+   enum class Session : uint8_t { Bw, Gray3, FourGray };
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279cA4Driver.cpp
+@@ -4,8 +4,12 @@
+ #include <esp_heap_caps.h>
+ 
++#if FREEINK_DEVICE_EEGO_A4
++#include <nvs.h>
++#endif
+ #include <cstring>
+ 
+ #include "../lut/Uc8279cA4Luts.h"
+ 
++// Manual calibration only, adapted from FreeInk SDK f588436f (UcVcom).
+ namespace freeink {
+ namespace {
+@@ -33,4 +37,104 @@
+ }  // namespace
+ 
++#if FREEINK_DEVICE_EEGO_A4
++namespace ucvcom {
++struct Window {
++  uint8_t minReading;
++  uint8_t maxReading;
++};
++constexpr Window A4_WINDOW = {0x28, 0x46};  // EEGO A4, stock 0x32
++constexpr unsigned long MIN_RUN_MS = 8000;
++constexpr unsigned long MAX_RUN_MS = 11000;
++constexpr bool validReading(uint8_t value, unsigned long runMs, Window window) {
++  return value >= window.minReading && value <= window.maxReading && runMs >= MIN_RUN_MS && runMs <= MAX_RUN_MS;
++}
++constexpr uint8_t median3(uint8_t a, uint8_t b, uint8_t c) {
++  return a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
++}
++}  // namespace ucvcom
++namespace {
++constexpr char NVS_NAMESPACE[] = "freeink_epd";
++constexpr uint8_t CMD_AUTO_MEASURE_VCOM = 0x80;
++constexpr uint8_t CMD_VCOM_VALUE = 0x81;
++// AMVT = 01 with AMVE. On a UC8279C this runs about 9.4 s; the shortest
++// setting (about 4.7 s) read up to 0x03 lower on the same panel.
++constexpr uint8_t AUTO_MEASURE_START = 0x11;
++}  // namespace
++
++namespace {
++constexpr char HISTORY_KEY[] = "vcom_hist";
++constexpr char PREVIOUS_KEY[] = "vcom_prev";
++struct VcomHistory {
++  uint8_t count = 0;
++  uint8_t readings[3] = {};
++};
++
++static_assert(sizeof(VcomHistory) == sizeof(uint32_t));
++
++bool loadHistory(nvs_handle_t nvs, VcomHistory& history) {
++  uint32_t previous;
++  const auto status = nvs_get_u32(nvs, PREVIOUS_KEY, &previous);
++  if (status == ESP_OK) {
++    std::memcpy(&history, &previous, sizeof(history));
++    return history.count <= 3;
++  }
++  if (status != ESP_ERR_NVS_NOT_FOUND) return false;
++
++  size_t size = sizeof(history);
++  const auto result = nvs_get_blob(nvs, HISTORY_KEY, &history, &size);
++  if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND && result != ESP_ERR_NVS_INVALID_LENGTH) return false;
++  if (result != ESP_OK || size != sizeof(history) || history.count > 3) history = {};
++  return true;
++}
++}  // namespace
++
++static uint8_t ucVcomFromHistory(const uint8_t fallback) {
++  nvs_handle_t nvs;
++  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return fallback;
++  VcomHistory history;
++  const bool loaded = loadHistory(nvs, history);
++  nvs_close(nvs);
++  if (!loaded || history.count < 3) return fallback;
++  return ucvcom::median3(history.readings[0], history.readings[1], history.readings[2]);
++}
++
++namespace ucvcom {
++static bool measureA4(EpdBus& bus, uint8_t& value) {
++  const unsigned long start = millis();
++  bus.cmdData(CMD_AUTO_MEASURE_VCOM, &AUTO_MEASURE_START, 1);
++  const auto result = bus.waitActiveLow(" VCOM auto-measure", MAX_RUN_MS, 12000);
++  const unsigned long elapsed = millis() - start;
++  if (result == EpdBus::WaitResult::Stuck) return false;
++  // Elapsed time without an observed BUSY pulse proves nothing about the
++  // reading. Only an explicit three-sample calibration may use timed reads.
++  const bool timed = result == EpdBus::WaitResult::Missing;
++  bus.readHalfDuplex(CMD_VCOM_VALUE, &value, 1);
++  if (timed) return value >= A4_WINDOW.minReading && value <= A4_WINDOW.maxReading;
++  return validReading(value, elapsed, A4_WINDOW);
++}
++
++static bool saveHistory(nvs_handle_t nvs, const VcomHistory& previous, const VcomHistory& history) {
++  // ESP_ERR_NVS_REMOVE_FAILED can publish the replacement after NVS reinitializes.
++  // Keep the old history authoritative until the new blob has committed.
++  uint32_t backup;
++  std::memcpy(&backup, &previous, sizeof(backup));
++  if (nvs_set_u32(nvs, PREVIOUS_KEY, backup) != ESP_OK || nvs_commit(nvs) != ESP_OK) return false;
++  if (nvs_set_blob(nvs, HISTORY_KEY, &history, sizeof(history)) != ESP_OK || nvs_commit(nvs) != ESP_OK) return false;
++  return nvs_erase_key(nvs, PREVIOUS_KEY) == ESP_OK && nvs_commit(nvs) == ESP_OK;
++}
++
++static bool saveCalibration(const uint8_t (&newestFirst)[3]) {
++  nvs_handle_t nvs;
++  if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return false;
++  VcomHistory previous;
++  const bool stored = loadHistory(nvs, previous) &&
++                      saveHistory(nvs, previous, {3, {newestFirst[0], newestFirst[1], newestFirst[2]}});
++  nvs_close(nvs);
++  return stored;
++}
++
++}  // namespace ucvcom
++#endif
++
+ Uc8279cA4Driver::Uc8279cA4Driver()
+     : _width(BoardConfig::ACTIVE.displayWidth),
+@@ -64,5 +168,5 @@
+ 
+ void Uc8279cA4Driver::initController(EpdBus& bus, const Session session) {
+-  // Every session uses stock V1.0.3's power and VCOM_DC settings. With the
++  // Use stock power settings and the saved VCOM_DC when available. With the
+   // earlier B/W rails (PWR 43 00 78 78 17), static screens fuzzed while idle on
+   // hardware at every B/W VCOM_DC tried (0x24, 0x26, 0x32), on different units.
+@@ -73,5 +177,4 @@
+   const uint8_t interval[] = {0x00, 0x00, 0x00, 0x00};
+   const uint8_t powerOffSequence = 0x20;
+-  const uint8_t vcom = 0x32;
+   const uint8_t pll = 0x0f;
+   const uint8_t tcon = 0x02;
+@@ -81,5 +184,10 @@
+   bus.cmdData(CMD_POWER_SETTING, power, sizeof(power));
+   bus.cmdData(CMD_BOOSTER_SOFT_START, booster, sizeof(booster));
+-  bus.cmdData(CMD_VCOM_DC, &vcom, 1);
++#if !FREEINK_DEVICE_EEGO_A4
++  const uint8_t vcom = 0x32;
++  bus.cmdData(CMD_VCOM_DC, &vcom, 1);
++#else
++  bus.cmdData(CMD_VCOM_DC, &_vcom, 1);
++#endif
+   bus.cmdData(CMD_PLL_CONTROL, &pll, 1);
+   bus.cmdData(CMD_RESOLUTION, resolution, sizeof(resolution));
+@@ -226,4 +334,7 @@
+ 
+ void Uc8279cA4Driver::begin(EpdBus& bus) {
++#if FREEINK_DEVICE_EEGO_A4
++  _vcom = ucVcomFromHistory(0x32);
++#endif
+   _redriveAfterGray = false;
+   _gray3HistoryValid = false;
+@@ -234,4 +345,29 @@
+   _firstRefreshPending = true;
+ }
++
++#if FREEINK_DEVICE_EEGO_A4
++uint8_t Uc8279cA4Driver::calibrateVcom(EpdBus& bus) {
++  uint8_t readings[3] = {};
++  for (int i = 2; i >= 0; --i) {
++    // Reset the gray state before each measurement, without reloading NVS.
++    _redriveAfterGray = false;
++    _gray3HistoryValid = false;
++    _gray3Session = false;
++    _basePending = false;
++    hardwareReset(bus);
++    initController(bus, Session::Bw);
++    _firstRefreshPending = true;
++    if (bus.isBusy() || !ucvcom::measureA4(bus, readings[i])) {
++      bus.cmdData(CMD_VCOM_DC, &_vcom, 1);
++      return 0;
++    }
++  }
++  const bool saved = ucvcom::saveCalibration(readings);
++  if (saved) _vcom = ucvcom::median3(readings[0], readings[1], readings[2]);
++  bus.cmdData(CMD_VCOM_DC, &_vcom, 1);
++  return saved ? _vcom : 0;
++}
++
++#endif
+ 
+ void Uc8279cA4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, const RefreshMode mode,

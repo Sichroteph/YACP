@@ -9,6 +9,7 @@
 
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
+#include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/CatalogScreens.h"
@@ -213,6 +214,31 @@ void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result,
     LOG_ERR("CAT", "Download failed: %d %s", static_cast<int>(result), detail.c_str());
     fail(StrId::STR_DOWNLOAD_FAILED, detail);
   }
+}
+
+void CatalogActivity::render(RenderLock&& lock) {
+  const auto visit = state == State::DOWNLOADING ? activityManager.visit() : 0;
+  if (!visit || downloadVisit != visit) {
+    downloadVisit = 0;
+    UiListActivity::render(std::move(lock));
+    downloadVisit = visit;
+    return;
+  }
+
+  // The cancel button moves when a transfer switches from byte count to bar.
+  const auto margin = catalogContentMargin();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight() - margin.top - margin.bottom;
+  if (height <= 0) {
+    UiListActivity::render(std::move(lock));
+    return;
+  }
+  const auto clip = renderer.getClipRect();
+  renderer.fillRect(0, margin.top, width, height, false);
+  renderer.setClipRect(0, margin.top, width, height);
+  renderUi();
+  renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
+  renderer.displayWindow(0, margin.top, width, height);
 }
 
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
